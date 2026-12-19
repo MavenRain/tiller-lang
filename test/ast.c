@@ -99,6 +99,50 @@ static void finite_syntax(void) {
   free_program(&p);
 }
 
+static void numeric_syntax(void) {
+  Program p;
+  Definition *d;
+  Number *n;
+  Expr *e;
+  Clause *c;
+  load(&p, "test/s5/floats.tl");
+  check(!p.error.code && p.parsed == 16 && p.first, "numeric declarations");
+  d = p.first;
+  e = d->value;
+  check(e->kind == NUMERIC && e->as.numeric.form == FX_TYPE, "Fx form");
+  n = e->as.numeric.dims;
+  check(n && n->next && !n->next->next && spells(n->at, "16") && spells(n->next->at, "8"),
+        "bit width and fractional bits");
+  d = d->next->next->next->next;
+  e = d->value;
+  check(e->kind == NUMERIC && e->as.numeric.form == TENSOR_TYPE &&
+        spells(e->as.numeric.literal, "\"F32\""), "tensor storage encoding");
+  n = e->as.numeric.dims;
+  check(n && n->next && !n->next->next && spells(n->at, "2") && spells(n->next->at, "4"),
+        "shape in file order");
+  e = d->next->value;
+  check(e->kind == NUMERIC && e->as.numeric.form == WEIGHTS &&
+        spells(e->as.numeric.literal, "\"blk.0.f32\""), "weight name");
+  e = d->next->next->next->next->value;
+  check(e->kind == LAMBDA && e->as.lambda.body->kind == NUMERIC, "open dequantization");
+  e = e->as.lambda.body;
+  check(e->as.numeric.form == DEQUANT && spells(e->as.numeric.source->at, "F") &&
+        spells(e->as.numeric.target->at, "w"), "dequant operands");
+  free_program(&p);
+
+  load(&p, "test/s5/shape.tl");
+  check(!p.error.code && p.parsed == 18, "shaped declarations");
+  d = p.first;
+  while (d && !spells(d->name, "cube")) d = d->next;
+  check(d && d->value->kind == NUMERIC && d->value->as.numeric.form == TENSOR_LITERAL,
+        "typed tensor literal");
+  c = d->value->as.numeric.entries;
+  check(c && c->next && !c->next->next && c->body->kind == NUMERIC &&
+        spells(c->body->as.numeric.literal, "-8") && spells(c->next->body->at, "fx [F] 8"),
+        "signed entries and source spans");
+  free_program(&p);
+}
+
 int main(void) {
   Program p;
   Definition *d;
@@ -152,5 +196,6 @@ int main(void) {
   free_program(&p);
   binders();
   finite_syntax();
+  numeric_syntax();
   return 0;
 }

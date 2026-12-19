@@ -84,10 +84,38 @@ static void reference(void *ctx, Span name, const Scope *env, int binder) {
   res->at[start] = (int)target->id;
 }
 
+/* Only weights has a string immediately after a name. A Tensor storage
+ * tag follows ']'. Keep untrusted string bytes out of the internal marker
+ * alphabet before scanning for references or computing a type signature. */
+static void string_token(Store *s, Buffer *pattern, Token previous, Token t) {
+  const char *name = s->input.source + t.at.start.offset + 1;
+  size_t length = t.at.end - t.at.start.offset - 2;
+  int weight = previous.kind == TOK_NAME;
+  if (!weight_name(name, length)) {
+    s->error.at = t.at.start;
+    if (weight)
+      fail_store(s, 1, "WEIGHT_NAME", "invalid tensor name",
+                 "use 1 to 64 ASCII letters, digits, dots, underscores, hyphens or slashes");
+    fail_store(s, 1, "UNSUPPORTED_GGML_TYPE", "unsupported ggml tensor type",
+               "use F32, F16, BF16 or Q8_0");
+  }
+  if (weight) {
+    if (!*s->model_hash) {
+      s->error.at = previous.at.start;
+      fail_store(s, 1, "MODEL_REQUIRED", "weights need a bound model",
+                 "pass --gguf FILE before the command");
+    }
+    append_str(s, pattern, "!");
+    append_str(s, pattern, s->model_hash);
+    append_str(s, pattern, " ");
+  }
+}
+
 static void resolve_input(Store *s, RowInfo *r, int *marks, unsigned char *omit) {
   Definition *d = r->input;
   Lexer input = lexer(s->input.source, d->at.end);
   Resolution res = {s, r, marks};
+  Token previous = {0};
   Buffer pattern = {0};
   Edge *old = r->uses, **tail = &r->uses;
   input.next = d->at.start;
@@ -100,6 +128,8 @@ static void resolve_input(Store *s, RowInfo *r, int *marks, unsigned char *omit)
     if (t.kind == TOK_END) break;
     if (t.kind == TOK_COMMENT || i == d->name.start.offset || omit[i]) continue;
     if (pattern.size) append_str(s, &pattern, " ");
+    if (t.kind == TOK_STRING) string_token(s, &pattern, previous, t);
+    previous = t;
     if (marks[i] < 0) {
       char label[32];
       snprintf(label, sizeof(label), "@%u", (unsigned)(-marks[i]-1));
@@ -168,6 +198,11 @@ static void validate_links(Store *s, RowInfo *r) {
     e = e->next;
   }
   if (e) invalid_store(s);
+  p = r->old_canon;
+  while ((p = strchr(p, '!')) != NULL) {
+    if (!s->old_model || strncmp(p + 1, s->old_model, 64) || p[65] != ' ') invalid_store(s);
+    p += 66;
+  }
 }
 
 void load_graph(Store *s) {
@@ -264,7 +299,12 @@ void show_source(Store *s, Buffer *b, RowInfo *r, int signature) {
   while (p < end) {
     const char *q = memchr(p, ' ', (size_t)(end - p));
     if (!q) q = end;
-    if (space && *p != ')' && *p != '}' && *p != ',') append_str(s, b, " ");
+    if (*p == '!') {
+      if (q - p != 65 || q == end) invalid_store(s);
+      p = q + 1;
+      continue;
+    }
+    if (space && *p != ')' && *p != '}' && *p != ']' && *p != ',') append_str(s, b, " ");
     if (*p == '#') {
       if (!e) invalid_store(s);
       append_str(s, b, e->target->name);
@@ -277,7 +317,7 @@ void show_source(Store *s, Buffer *b, RowInfo *r, int signature) {
       append_str(s, b, " ");
       append_str(s, b, r->name);
     }
-    space = *p != '(' && *p != '{';
+    space = *p != '(' && *p != '{' && *p != '[';
     p = q == end ? end : q+1;
   }
   if (!signature) append_str(s, b, "\n");
@@ -357,6 +397,20 @@ static void order_graph(Store *s) {
   }
 }
 
+/* Replace pins even in omitted declarations, including their signatures.
+ * The live graph was validated against the old model. Copy the template
+ * so history and the saved cache key stay immutable throughout planning. */
+static void rebind(Store *s, RowInfo *r) {
+  char *copy = copy_bytes(s, r->canon, strlen(r->canon));
+  char *p = copy;
+  while ((p = strchr(p, '!')) != NULL) {
+    memcpy(p + 1, s->model_hash, 64);
+    p += 65;
+  }
+  r->canon = copy;
+  r->changed = 1;
+}
+
 void plan_changes(Store *s) {
   size_t i;
   if (s->input.first) propose(s);
@@ -373,7 +427,11 @@ void plan_changes(Store *s) {
       e->target->callers = e;
       if (e->target->affected) r->affected = 1;
     }
-    if (r->input || r->affected) identify(s, r);
+    if (strchr(r->canon, '!')) {
+      s->has_weights = 1;
+      if (!r->input && s->old_model && strcmp(s->old_model, s->model_hash)) rebind(s, r);
+    }
+    if (r->input || r->affected || r->changed) identify(s, r);
     if (r->changed) r->affected = 1;
     if (r->affected) {
       s->affected++;

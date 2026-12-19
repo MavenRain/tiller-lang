@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "../src/sha3.h"
 #include <sqlite3.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,7 @@ static char dir[] = TEST_BUILD "/store-XXXXXX";
 static char reply[1048576];
 static const char *verb, *subject;
 static const char *db = "tiller.db";
+static const char *external;
 
 static void require(int ok, const char *what) {
   if (ok) return;
@@ -90,6 +92,15 @@ static void checksum(const char *path, char dst[DIGEST_SIZE]) {
   free(bytes);
 }
 
+/* Replace PATH with bytes that no export writes and record their digest. */
+static void sentinel(const char *path, char dst[DIGEST_SIZE]) {
+  FILE *f = fopen(path, "wb");
+  require(f != NULL, path);
+  require(fputs("sentinel: not an export\n", f) >= 0, path);
+  require(!fclose(f), path);
+  checksum(path, dst);
+}
+
 static void unchanged(const char *path, const char *before) {
   char after[DIGEST_SIZE];
   checksum(path, after);
@@ -100,7 +111,7 @@ static void invoke(int status, const char *command, const char *a, const char *b
   /* A later failure can name the subject after the caller's buffer is gone. */
   static char named[8192];
   char buf[8192];
-  const char *args[9];
+  const char *args[11];
   int n = 0, result, plain = !strcmp(command, "check") || !strcmp(command, "fmt");
   size_t len;
   pid_t child;
@@ -109,6 +120,10 @@ static void invoke(int status, const char *command, const char *a, const char *b
   snprintf(named, sizeof(named), "%s", a);
   subject = named;
   args[n++] = binary;
+  if (external) {
+    args[n++] = "--gguf";
+    args[n++] = external;
+  }
   if (!plain && strcmp(db, "tiller.db")) {
     args[n++] = "--db";
     args[n++] = db;
@@ -354,7 +369,7 @@ static void changed_type(void) {
 }
 
 static void audit_changes(void) {
-  static const char *tables[] = {"defs","names","refs","links","history","obligations","typecache"};
+  static const char *tables[] = {"defs","names","refs","links","history","obligations","typecache","model"};
   static const char *ops[] = {"INSERT","DELETE","UPDATE"};
   size_t i, j;
   sqlite3 *conn = open_db(db, 1);
@@ -371,7 +386,7 @@ static void audit_changes(void) {
   require(sqlite3_close(conn) == SQLITE_OK, "close audit");
 }
 
-static void round_trip(void) {
+static void round_trip_model(const char *model) {
   const char *original = db;
   char digest[DIGEST_SIZE];
   sqlite3 *conn;
@@ -380,9 +395,16 @@ static void round_trip(void) {
   invoke(2, "export", "view", NULL);
   unchanged("view/tiller.tl", digest);
   invoke(0, "fmt", "--check", "view/tiller.tl");
+  if (model) {
+    char expected[DIGEST_SIZE];
+    checksum(model, expected);
+    unchanged("view/model.gguf", expected);
+    external = "view/model.gguf";
+  }
   invoke(0, "check", "--json", "view/tiller.tl");
   db = "import.db";
   invoke(0, "add", "view/tiller.tl", NULL);
+  external = NULL;
   verify_contents();
   db = original;
   conn = open_db(db, 0);
@@ -397,10 +419,17 @@ static void round_trip(void) {
   db = "import.db";
   invoke(0, "export", "copy", NULL);
   unchanged("copy/tiller.tl", digest);
+  if (model) {
+    checksum(model, digest);
+    unchanged("copy/model.gguf", digest);
+    require(!remove("view/model.gguf") && !remove("copy/model.gguf"), "remove exported models");
+  }
   db = original;
   require(!remove("view/tiller.tl") && !remove("copy/tiller.tl") && !remove("import.db"),
           "remove round trip files");
 }
+
+static void round_trip(void) { round_trip_model(NULL); }
 
 /* Lock acquisition and commit can fail separately. In both cases the
  * proposed edit must disappear when a new process reopens the store. */
@@ -560,6 +589,184 @@ static void other_obligations(void) {
   require(!remove(db), db);
 }
 
+#define S5(name) "test/s5/" name ".tl"
+#define TINY TEST_BUILD "/tiny.gguf"
+#define CHANGED TEST_BUILD "/changed.gguf"
+
+/* Reopen under a new process for every step. Hash changes must reach
+ * both a direct weight in a type and callers that mention no model. */
+static void model_store(void) {
+  char before[DIGEST_SIZE], digest[DIGEST_SIZE], proposed[DIGEST_SIZE];
+  char old[DIGEST_SIZE], pin[DIGEST_SIZE], actual[DIGEST_SIZE];
+  db = "weights.db";
+  external = TINY;
+  invoke(0, "add", S5("model"), NULL);
+  CHECK("counts.affected", 12);
+  CHECK("counts.tests", 1);
+  checksum(TINY, digest);
+  hash_of("SELECT hash FROM model", actual);
+  require(!strcmp(digest, actual), "saved GGUF digest");
+  external = NULL;
+  invoke(0, "add", S5("reopen"), NULL);
+  CHECK("counts.proofs", 1);
+  invoke(0, "add", S5("source-type"), NULL);
+  hash_of("SELECT d.type_hash FROM defs d JOIN names n USING(hash) WHERE n.name='pin'", pin);
+  hash_of("SELECT hash FROM names WHERE name='raw'", old);
+  QUERY("hash", old);
+  require(strstr(reply, digest) != NULL, "model in canonical identity");
+  QUERY("find-by-signature", "Path Slot (weights \"blk.0.f32\") (weights \"blk.0.f32\")");
+  RESULTS(1);
+  QUERY("type", "pin");
+  require(strstr(reply, pin) && !strstr(reply, digest), "rendered type omits internal pin");
+  QUERY("callers", "raw");
+  RESULTS(4);
+  QUERY("dependents", "raw");
+  RESULTS(8);
+  rejected("update", S5("wrong-store-shape"), 1, "WEIGHT_SHAPE", "raw");
+  rejected("affected", S5("wrong-store-encoding"), 1, "WEIGHT_ENCODING", "raw");
+  rejected("add", S5("bad-name"), 1, "WEIGHT_NAME", "bad");
+  invoke(0, "affected", S5("weight-changed"), NULL);
+  CHECK("counts.affected", 9);
+  external = TEST_BUILD "/unknown.gguf";
+  rejected("update", "test/s0/empty.tl", 1, "UNSUPPORTED_GGML_TYPE", NULL);
+  external = CHANGED;
+  rejected("add", S5("direct"), 1, "MODEL_CHANGED", NULL);
+  rejected("affected", "test/s0/empty.tl", 1, "PATH_BOUNDARY", "fixed");
+  rejected("update", "test/s0/empty.tl", 1, "PATH_BOUNDARY", "fixed");
+  checksum(db, before);
+  invoke(0, "affected", S5("update"), NULL);
+  CHECK("dry_run", 1);
+  CHECK("counts.affected", 11);
+  CHECK("counts.rechecked", 9);
+  CHECK("counts.relinked", 2);
+  CHECK("counts.tests", 1);
+  CHECK("counts.proofs", 3);
+  CHECK("counts.contracts", 1);
+  CHECK("counts.laws", 1);
+  hash_of("SELECT json_extract(?1,'$.definitions[0].hash')", proposed);
+  unchanged(db, before);
+  change("CREATE TRIGGER inject BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT,'halt'); END");
+  rejected("update", S5("update"), 2, "STORE_IO", "raw");
+  change("DROP TRIGGER inject");
+  hash_of("SELECT hash FROM model", actual);
+  require(!strcmp(actual, digest), "late failure rolls back model bytes");
+  invoke(0, "update", S5("update"), NULL);
+  CHECK("counts.affected", 11);
+  hash_of("SELECT hash FROM names WHERE name='raw'", actual);
+  require(strcmp(old, actual) && !strcmp(proposed, actual), "predicted model identity");
+  hash_of("SELECT d.type_hash FROM defs d JOIN names n USING(hash) WHERE n.name='pin'", actual);
+  require(strcmp(pin, actual) != 0, "type identity changes with embedded weight");
+  checksum(CHANGED, digest);
+  hash_of("SELECT hash FROM model", actual);
+  require(!strcmp(digest, actual), "successful model change");
+  invoke(0, "update", "test/s0/empty.tl", NULL);
+  CHECK("counts.affected", 0);
+  external = NULL;
+  QUERY("history", "raw");
+  RESULTS(2);
+  QUERY("hash", old);
+  RESULTS(1);
+  QUERY("history", "unrelated");
+  RESULTS(1);
+  audit_changes();
+  invoke(0, "rename", "raw", "weights");
+  scalar("SELECT count(*) FROM audit", 1);
+  QUERY("refs", "decoded");
+  require(strstr(reply, "\"weights\"") != NULL, "renamed weight binding");
+  verify_contents();
+  round_trip_model(CHANGED);
+
+  /* A collision on either half must preserve the existing file and
+   * leave no companion from the failed export. The surviving half holds
+   * a sentinel, so a rewrite with the same export bytes is detected. */
+  char mark[DIGEST_SIZE];
+  invoke(0, "export", "view", NULL);
+  require(!remove("view/tiller.tl"), "keep only the model");
+  sentinel("view/model.gguf", mark);
+  rejected("export", "view", 2, "IO", NULL);
+  unchanged("view/model.gguf", mark);
+  require(!fopen("view/tiller.tl", "rb") && errno == ENOENT, "no orphan source");
+  require(!remove("view/model.gguf"), "clear model");
+  invoke(0, "export", "view", NULL);
+  checksum("view/tiller.tl", before);
+  require(!remove("view/model.gguf"), "keep only the source");
+  sentinel("view/tiller.tl", mark);
+  rejected("export", "view", 2, "IO", NULL);
+  unchanged("view/tiller.tl", mark);
+  require(!fopen("view/model.gguf", "rb") && errno == ENOENT, "no orphan model");
+  require(!remove("view/tiller.tl"), "clear source");
+
+  change("UPDATE model SET bytes=CAST(bytes AS TEXT)");
+  scalar("SELECT typeof(bytes)='text' FROM model", 1);
+  rejected("update", "test/s0/empty.tl", 2, "STORE_FORMAT", NULL);
+  change("UPDATE model SET bytes=CAST(bytes AS BLOB)");
+  invoke(0, "update", "test/s0/empty.tl", NULL);
+  CHECK("counts.affected", 0);
+  change("UPDATE model SET bytes=zeroblob(length(bytes))");
+  rejected("update", "test/s0/empty.tl", 2, "STORE_FORMAT", NULL);
+  require(!remove(db), db);
+}
+
+/* A model-only replacement updates omitted pins. Removing the final pin
+ * drops the current bytes, while history keeps the old content identity. */
+static void model_lifetime(void) {
+  char before[DIGEST_SIZE], old[DIGEST_SIZE], proposed[DIGEST_SIZE], actual[DIGEST_SIZE];
+  db = "lifetime.db";
+  external = TINY;
+  invoke(0, "add", S5("need-model"), NULL);
+  hash_of("SELECT hash FROM names WHERE name='bad'", old);
+  checksum(db, before);
+  external = CHANGED;
+  QUERY("affected", TEST_ROOT "/test/s0/empty.tl");
+  CHECK("dry_run", 1);
+  CHECK("counts.affected", 1);
+  CHECK("counts.rechecked", 1);
+  CHECK("counts.relinked", 0);
+  hash_of("SELECT json_extract(?1,'$.definitions[0].hash')", proposed);
+  unchanged(db, before);
+  invoke(0, "update", "test/s0/empty.tl", NULL);
+  CHECK("counts.affected", 1);
+  hash_of("SELECT hash FROM names WHERE name='bad'", actual);
+  require(strcmp(old, actual) && !strcmp(actual, proposed), "model-only identity");
+  external = NULL;
+  round_trip_model(CHANGED);
+  invoke(0, "rename", "bad", "Input");
+  invoke(0, "update", S5("wrong-store-encoding"), NULL);
+  CHECK("counts.affected", 1);
+  scalar("SELECT count(*) FROM model", 0);
+  QUERY("history", "Input");
+  RESULTS(3);
+  QUERY("hash", old);
+  RESULTS(1);
+  rejected("add", S5("need-model"), 1, "MODEL_REQUIRED", "bad");
+  round_trip();
+  require(!remove(db), db);
+}
+
+static void legacy_store(void) {
+  db = "legacy.db";
+  ADD("ledger");
+  change("DROP TABLE model; PRAGMA user_version=1");
+  invoke(0, "update", "test/s0/empty.tl", NULL);
+  CHECK("counts.affected", 0);
+  invoke(0, "rename", "choice", "legacyChoice");
+  invoke(0, "rename", "legacyChoice", "choice");
+  scalar("PRAGMA user_version", 1);
+  QUERY("name", "choice");
+  RESULTS(1);
+  invoke(0, "affected", S4("same"), NULL);
+  CHECK("counts.affected", 8);
+  scalar("PRAGMA user_version", 1);
+  rejected("update", S4("fail"), 1, "PATH_BOUNDARY", "neutral");
+  scalar("PRAGMA user_version", 1);
+  UPDATE("same");
+  CHECK("counts.cache_hits", 9);
+  scalar("PRAGMA user_version", 2);
+  scalar("SELECT count(*) FROM model", 0);
+  verify_contents();
+  require(!remove(db), db);
+}
+
 /* Store and reload every successful finite fixture and kernel example.
  * Each codebase has its own namespace and gets a new SQLite file. */
 static void earlier(void) {
@@ -570,7 +777,9 @@ static void earlier(void) {
     "s3/finite", "s3/modular", "s3/saturating", "s3/suffix", "s3/sum", "s3/table",
     "s3/stream", "s3/record", "s3/tw2", "s3/symbolic-index", "s3/query-tree",
     "s3/query-equality", "s3/context-laws", "s3/saturation-law", "s3/extremes",
-    "s3/parameter", "s3/bisimulation", "s3/frontier", "s3/table-eta", "s3/deep", "s3/layout"
+    "s3/parameter", "s3/bisimulation", "s3/frontier", "s3/table-eta", "s3/deep", "s3/layout",
+    "s5/arithmetic", "s5/rounding", "s5/compare", "s5/table", "s5/shape", "s5/open",
+    "s5/compact-eta", "s5/max-shape", "s5/wrong-store-shape", "s5/wrong-store-encoding"
   };
   size_t i;
   db = "example.db";
@@ -581,6 +790,17 @@ static void earlier(void) {
     verify_contents();
     round_trip();
     require(!remove(db), db);
+  }
+  {
+    static const char *bound[] = {S5("floats"), S5("blocks"), S5("direct"), S5("source-type")};
+    for (i = 0; i < sizeof(bound)/sizeof(*bound); i++) {
+      external = TINY;
+      invoke(0, "add", bound[i], NULL);
+      external = NULL;
+      verify_contents();
+      round_trip_model(TINY);
+      require(!remove(db), db);
+    }
   }
 }
 
@@ -602,13 +822,17 @@ int main(void) {
   changed_type();
   round_trip();
   require(!remove(db), db);
+  model_store();
+  model_lifetime();
   binding_edits();
   historical_content();
   aliases();
   other_obligations();
   earlier();
+  legacy_store();
   require(!remove("out") && !remove("err") && !remove("view") && !remove("copy"), "cleanup");
   require(!chdir(root) && !remove(dir), "remove test directory");
   puts("s4 store: queries, aliases, one-row rename, rollback, cache and round trips ok");
+  puts("s5 store: model pin, reopen, rebind, rollback, round trips and S4 upgrade ok");
   return 0;
 }

@@ -2,6 +2,7 @@
 #define TILLER_KERNEL_H
 
 #include "front.h"
+#include "gguf.h"
 #include <setjmp.h>
 
 /* Semantic objects are immutable after construction. A variable's identity
@@ -20,7 +21,7 @@ typedef enum {
   SORT, UNIVERSE, INTERVAL, ZERO, ONE,
   VARIABLE, FUNCTION, PRODUCT, PATH_TYPE, NEUTRAL_APP,
   MEET, JOIN, COERCION, COMPOSITION,
-  MONOID, FINITE, POINT, SUSPENDED
+  MONOID, FINITE, POINT, SUSPENDED, SCALAR, STORED
 } Kind;
 
 struct Value {
@@ -31,6 +32,8 @@ struct Value {
     Monoid *monoid; /* compile-time declaration only */
     Quotient *finite;
     struct { Quotient *of; unsigned index; } point;
+    struct { Quotient *of; Fx value; } scalar;
+    const Weight *weight;
     struct { Operation *op; Value **args; } suspended;
     struct { Value *domain, *var, *body; } bind;
     struct { Value *family, *start, *end; } path;
@@ -72,6 +75,7 @@ struct Kernel {
   CheckStep *steps, *record;
   int reuse_table;
   Program *program;
+  const Model *model;
   Definition *def;
   Binding **globals;
   size_t slots;

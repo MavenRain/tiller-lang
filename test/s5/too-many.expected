@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":3,"typed":2,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"TENSOR_SIZE","def":"bad","line":3,"col":16,"message":"tensor literal has the wrong number of elements","hint":"supply exactly one Fx value per coordinate"}]}

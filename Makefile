@@ -8,7 +8,8 @@ SQLFLAGS = -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 \
            -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DISABLE_INTRINSIC -DSQLITE_WITHOUT_ZONEMALLOC
 SOURCES = $(wildcard src/*.c)
 HEADERS = $(wildcard src/*.h)
-KERNEL = src/check.c src/value.c src/face.c src/kan.c src/monoid.c src/finite.c src/data.c
+KERNEL = src/check.c src/value.c src/face.c src/kan.c src/monoid.c src/finite.c src/data.c \
+         src/fx.c src/numeric.c src/gguf.c
 
 .PHONY: all check clean
 
@@ -48,12 +49,25 @@ $(BUILD)/face: test/face.c $(KERNEL) $(HEADERS) Makefile | $(BUILD)
 $(BUILD)/finite: test/finite.c src/lex.c src/parse.c $(KERNEL) $(HEADERS) Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -o $@ test/finite.c src/lex.c src/parse.c $(KERNEL)
 
-check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(BUILD)/face $(BUILD)/finite
+$(BUILD)/fx: test/fx.c src/fx.c src/fx.h Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -o $@ test/fx.c src/fx.c
+
+$(BUILD)/gguf: test/gguf.c test/writer.c test/writer.h src/gguf.c src/gguf.h src/fx.c src/fx.h Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -o $@ test/gguf.c test/writer.c src/gguf.c src/fx.c -lm
+
+$(BUILD)/writer: test/writer.c test/writer.h Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(BUILD)"' -o $@ test/writer.c
+
+check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(BUILD)/face $(BUILD)/finite $(BUILD)/writer \
+       $(BUILD)/fx $(BUILD)/gguf
 	$(BUILD)/langc --version
 	$(BUILD)/sha3
 	$(BUILD)/ast
 	$(BUILD)/face
 	$(BUILD)/finite
+	$(BUILD)/fx
+	$(BUILD)/gguf
+	$(BUILD)/writer
 	$(BUILD)/gate
 	$(BUILD)/store
 

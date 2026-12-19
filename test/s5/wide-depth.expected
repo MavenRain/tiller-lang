@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":2,"typed":1,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"FINITE_ENUM","def":"bad","line":2,"col":54,"message":"a compact quotient has no small enumeration here","hint":"use a small index, generator parameter or unfolding state and depth one for compact answers"}]}

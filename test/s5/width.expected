@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"FX_SCALE","def":"bad","line":1,"col":19,"message":"invalid fixed point layout","hint":"use 2 to 16 bits and fewer fractional bits than total bits"}]}

@@ -1,6 +1,11 @@
 #include "finite.h"
 #include <string.h>
 
+void enumeration_error(Kernel *k, Position at) {
+  refuse(k, at, "FINITE_ENUM", "a compact quotient has no small enumeration here",
+         "use a small index, generator parameter or unfolding state and depth one for compact answers");
+}
+
 static void signature_error(Kernel *k, Position at) {
   refuse(k, at, "SIGNATURE", "invalid finite signature",
          "use distinct labels, finite fields and a generating cell or a typed test");
@@ -60,6 +65,11 @@ static void signature(Kernel *k, Binding *env, Expr *e, Quotient *q) {
       if (f->type) l->input = finite_type(k, env, f->type);
       if (f->arity.end) l->arity = numeral(k, f->arity, ARITY_LIMIT);
       if (!l->arity) base = 1;
+    }
+    if (l->input && (!l->input->size || l->input->size > CLASS_LIMIT)) {
+      Expr *site = bare(f->type);
+      if (site->kind == ARROW) site = site->as.binary.left;
+      enumeration_error(k, site->at.start);
     }
     l->width = l->input ? l->input->size : 1;
   }
@@ -171,15 +181,30 @@ static void test_tree(Kernel *k, Quotient *q, Span bound) {
   unsigned d, i, j;
   q->depth = numeral(k, bound, DEPTH_MAX);
   if (!q->depth) bound_error(k, bound.start);
+  /* A depth-one product with a compact component is already represented
+   * by its finite graph. Never multiply by a sentinel cardinality. */
+  {
+    unsigned queries = 0;
+    int compact = 0;
+    for (i = 0; i < q->count; i++) {
+      Label *l = &q->labels[i];
+      if (l->alias != i) continue;
+      if (l->width > TEST_LIMIT - queries) bound_error(k, bound.start);
+      queries += l->width;
+      if (!l->answer->size) compact = 1;
+    }
+    if (compact) {
+      if (q->depth != 1) enumeration_error(k, bound.start);
+      return;
+    }
+  }
   q->card[0] = 1;
   for (d = 1; d <= q->depth; d++) {
-    unsigned size = 1, queries = 0;
+    unsigned size = 1;
     for (i = 0; i < q->count; i++) {
       Label *l = &q->labels[i];
       unsigned choices;
       if (i != l->alias) continue;
-      queries += l->width;
-      if (queries > TEST_LIMIT) bound_error(k, bound.start);
       choices = l->answer->size * q->card[d - 1];
       for (j = 0; j < l->width; j++) {
         spend(k);
@@ -208,14 +233,14 @@ static void check_branch(Kernel *k, Operation *op, unsigned label, Value *branch
   unsigned j;
   if (l->input) branch = apply(k, branch, point(k, l->input, input), NULL);
   for (j = 0; j < l->arity; j++)
-    branch = apply(k, branch, point(k, op->other, op->map[children[j]]), NULL);
-  if (branch->kind != POINT)
+    branch = apply(k, branch, op->results[children[j]], NULL);
+  if (branch->kind != POINT && branch->kind != SCALAR && branch->kind != STORED)
     refuse(k, at, "FOLD_RESPECT", "fold branch did not compute a concrete class",
            "make each specialized branch return a known finite value");
-  if (seen && branch->as.point.index != op->map[rank])
+  if (seen && !convert(k, branch, op->results[rank]))
     refuse(k, at, "FOLD_RESPECT", "algebra does not descend to the quotient",
            "give the same finite result on every representative of a class");
-  op->map[rank] = (unsigned char)branch->as.point.index;
+  op->results[rank] = branch;
 }
 
 /* Least generated subalgebra. The first round visits only nullary labels.
@@ -290,6 +315,7 @@ Term quotient(Kernel *k, Binding *env, Expr *e) {
 
 int same_quotient(Kernel *k, Quotient *a, Quotient *b) {
   unsigned i;
+  if (a->numeric || b->numeric) return same_numeric(k, a, b);
   if (a->count != b->count || a->depth != b->depth || a->size != b->size) return 0;
   if (a->monoid && (a->monoid->size != b->monoid->size ||
       memcmp(a->monoid->product, b->monoid->product, sizeof(a->monoid->product)))) return 0;

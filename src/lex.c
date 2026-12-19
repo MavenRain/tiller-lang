@@ -59,9 +59,15 @@ static TokenKind read_token(Lexer *in) {
   if (c < 0) return TOK_END;
   advance(in);
   next = peek(in);
-  if (c >= '0' && c <= '9') {
+  if ((c >= '0' && c <= '9') || (c == '-' && next >= '0' && next <= '9')) {
     while (peek(in) >= '0' && peek(in) <= '9') advance(in);
-    return TOK_NUMBER;
+    return c == '-' ? TOK_SIGNED : TOK_NUMBER;
+  }
+  if (c == '"') {
+    while (peek(in) >= ' ' && peek(in) <= '~' && peek(in) != '"') advance(in);
+    if (peek(in) != '"') return TOK_BAD;
+    advance(in);
+    return TOK_STRING;
   }
   if (initial(c)) {
     while (initial(next) || (next >= '0' && next <= '9')) {
@@ -82,6 +88,8 @@ static TokenKind read_token(Lexer *in) {
   if (c == '=' && next == '>') { advance(in); return TOK_BODY; }
   if (c == '-' && next == '>') { advance(in); return TOK_ARROW; }
   switch (c) {
+    case '[': return TOK_LS;
+    case ']': return TOK_RS;
     case '(': return TOK_LP;
     case ')': return TOK_RP;
     case '{': return TOK_LBRACE;

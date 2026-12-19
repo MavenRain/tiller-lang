@@ -23,7 +23,7 @@ typedef enum {
   TOK_LBRACE, TOK_RBRACE, TOK_COMMA, TOK_COLON, TOK_ASSIGN, TOK_BODY, TOK_ARROW,
   TOK_PATHP, TOK_TRANSPORT, TOK_HCOMP, TOK_EQ, TOK_AND, TOK_NUMBER, TOK_MONOID,
   TOK_ARITY, TOK_WHERE, TOK_MAKE, TOK_MULTIPLY, TOK_CONTEXT, TOK_FOLD,
-  TOK_PACK, TOK_OBSERVE, TOK_UNFOLD
+  TOK_PACK, TOK_OBSERVE, TOK_UNFOLD, TOK_LS, TOK_RS, TOK_SIGNED, TOK_STRING
 } TokenKind;
 
 typedef struct {
@@ -84,8 +84,16 @@ struct Wall {
 typedef enum {
   NAME, REFL, GROUP, APPLY, ARROW, LAMBDA, PATH, QUOT,
   PI, PATHP, TRANSPORT, HCOMP, NUMBER, MAKE, MULTIPLY, CONTEXT, FOLD,
-  PACK, OBSERVE, UNFOLD
+  PACK, OBSERVE, UNFOLD, NUMERIC
 } ExprKind;
+
+/* Bracketed operators remain contextual, so e.g. Fx is still a legal label.
+ * Sources, comparison results and tensor entries have ordinary term scopes. */
+typedef enum {
+  FX_TYPE, FX_LITERAL, FX_ADD, FX_SUB, FX_NEG, FX_MUL, FX_DIV, FX_MAX,
+  FX_LT, FX_EQ, FX_LOOKUP, AXIS_TYPE, COORD, TENSOR_TYPE, TENSOR_LITERAL,
+  TENSOR_AT, WEIGHTS, DEQUANT
+} NumericForm;
 
 struct Expr {
   ExprKind kind;
@@ -108,6 +116,13 @@ struct Expr {
       Span label, left, right;
       Clause *cases, *steps;
     } data;
+    struct {
+      NumericForm form;
+      Expr *source, *target;
+      Number *dims;
+      Clause *entries;
+      Span literal, step;
+    } numeric;
   } as;
 };
 
@@ -143,6 +158,7 @@ typedef struct {
 void parse(Program *p, const char *source, size_t length);
 void free_program(Program *p);
 void check_program(Program *p);
+int weight_name(const char *name, size_t length);
 
 /* On success the caller owns the returned byte buffer. */
 char *format(Program *p, size_t *length);

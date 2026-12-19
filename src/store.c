@@ -5,7 +5,7 @@
 
 #define STORE_LIMIT (192u * 1024u * 1024u)
 #define TILLER_ID 1414287924 /* 0x544c5234 */
-#define VERSION 1
+#define VERSION 2
 
 struct Memory {
   Memory *next;
@@ -93,12 +93,18 @@ void decimal(Store *s, size_t n) {
 /* Success output consists of identifiers, digests, canonical ASCII
  * tokens and fixed strings. Reject invalid stored bytes before printing. */
 void string_json(Store *s, const char *value) {
-  const unsigned char *p = (const unsigned char *)value;
+  const unsigned char *p = (const unsigned char *)value, *from = p;
   if (!p) { out(s, "null"); return; }
-  for (; *p; ++p)
-    if (*p < ' ' || *p > '~' || *p == '"' || *p == '\\') invalid_store(s);
   out(s, "\"");
-  out(s, value);
+  for (; *p; ++p) {
+    if (*p < ' ' || *p > '~') invalid_store(s);
+    if (*p == '"' || *p == '\\') {
+      append_bytes(s, &s->output, (const char *)from, (size_t)(p - from));
+      out(s, "\\");
+      from = p;
+    }
+  }
+  append_bytes(s, &s->output, (const char *)from, (size_t)(p - from));
   out(s, "\"");
 }
 
@@ -191,7 +197,6 @@ void check_name(Store *s, const char *name) {
  * occurrence order and the particular binding chosen at resolution. */
 static const char schema[] =
   "PRAGMA application_id=1414287924;"
-  "PRAGMA user_version=1;"
   "CREATE TABLE defs(hash TEXT PRIMARY KEY,kind TEXT NOT NULL,canon BLOB NOT NULL,"
     "type_hash TEXT NOT NULL) WITHOUT ROWID;"
   "CREATE INDEX signatures ON defs(type_hash);"
@@ -213,6 +218,11 @@ static const char schema[] =
     "hash TEXT NOT NULL REFERENCES defs);"
   "CREATE INDEX versions ON history(meta,revision);";
 
+static const char model_schema[] =
+  "CREATE TABLE model(id INTEGER PRIMARY KEY CHECK(id=1),hash TEXT NOT NULL,"
+    "bytes BLOB NOT NULL);"
+  "PRAGMA user_version=2;";
+
 static void open_store(Store *s, const char *path) {
   int create = s->action == ADD;
   int write = create || s->action == UPDATE || s->action == RENAME;
@@ -227,10 +237,71 @@ static void open_store(Store *s, const char *path) {
   exec_sql(s, "PRAGMA foreign_keys=ON;PRAGMA trusted_schema=OFF;");
   exec_sql(s, write ? "BEGIN IMMEDIATE" : "BEGIN");
   if (create && !scalar(s, "PRAGMA application_id") &&
-      !scalar(s, "PRAGMA user_version") && !scalar(s, "SELECT count(*) FROM sqlite_schema"))
+      !scalar(s, "PRAGMA user_version") && !scalar(s, "SELECT count(*) FROM sqlite_schema")) {
     exec_sql(s, schema);
+    exec_sql(s, model_schema);
+  }
+  s->version = scalar(s, "PRAGMA user_version");
   if (scalar(s, "PRAGMA application_id") != TILLER_ID ||
-      scalar(s, "PRAGMA user_version") != VERSION) invalid_store(s);
+      (s->version != 1 && s->version != VERSION)) invalid_store(s);
+}
+
+/* Choose one immutable byte snapshot for the whole transaction. A supplied
+ * file is read once. On reopen the stored digest and bytes must agree before
+ * any cached judgment can be used. Rename does not load the graph or model. */
+static void select_model(Store *s) {
+  ModelIssue issue = MODEL_OK;
+  int status;
+  if (s->version == VERSION) {
+    prepare(s, "SELECT hash,bytes FROM model WHERE id=1");
+    if (step_row(s)) {
+      int n;
+      const void *blob;
+      if (sqlite3_column_type(s->statement, 1) != SQLITE_BLOB) invalid_store(s);
+      n = sqlite3_column_bytes(s->statement, 1);
+      if (n < 24 || (unsigned)n > MODEL_LIMIT) invalid_store(s);
+      blob = sqlite3_column_blob(s->statement, 1);
+      if (!blob) store_fault(s);
+      s->old_model = column(s, 0);
+      sha3_256(blob, (size_t)n, s->model_hash);
+      if (strcmp(s->old_model, s->model_hash)) invalid_store(s);
+      if (!s->model_path) {
+        unsigned char *copy = reserve(s, (size_t)n, 1);
+        memcpy(copy, blob, (size_t)n);
+        issue = gguf_parse(&s->model, copy, (size_t)n);
+        if (issue != MODEL_OK && issue != MODEL_OOM) invalid_store(s);
+      }
+      execute(s);
+    }
+  }
+  if (s->model_path) {
+    issue = gguf_load(&s->model, s->model_path);
+    if (issue == MODEL_OK) {
+      sha3_256(s->model.source, s->model.length, s->model_hash);
+      if (s->action == ADD && s->old_model && strcmp(s->old_model, s->model_hash))
+        fail_store(s, 1, "MODEL_CHANGED", "add cannot replace the stored model",
+                   "preview the new binding with affected and apply it with update");
+    }
+  }
+  status = model_diagnostic(&s->error, issue);
+  if (status) fail_store(s, status, s->error.code, s->error.message, s->error.hint);
+  if (*s->model_hash) s->kernel.model = &s->model;
+}
+
+static void save_model(Store *s) {
+  if (s->version == 1) exec_sql(s, model_schema);
+  if (!s->has_weights) {
+    if (s->old_model) exec_sql(s, "DELETE FROM model");
+    return;
+  }
+  if (!*s->model_hash) invalid_store(s);
+  if (s->old_model && !strcmp(s->old_model, s->model_hash)) return;
+  prepare(s, "INSERT INTO model(id,hash,bytes) VALUES(1,?1,?2) "
+             "ON CONFLICT(id) DO UPDATE SET hash=excluded.hash,bytes=excluded.bytes");
+  bind_text(s, 1, s->model_hash);
+  if (sqlite3_bind_blob(s->statement, 2, s->model.source, (int)s->model.length,
+                        SQLITE_STATIC) != SQLITE_OK) store_fault(s);
+  execute(s);
 }
 
 static void rename_row(Store *s) {
@@ -321,6 +392,7 @@ static void save_definition(Store *s, RowInfo *r) {
 static void transaction(Store *s, const char *path) {
   size_t i;
   open_store(s, path);
+  if (s->action != RENAME) select_model(s);
   out(s, "{\"schema\":\"tiller-store-v1\",\"ok\":true,\"command\":");
   string_json(s, s->verb);
   if (s->action == RENAME) rename_row(s);
@@ -337,7 +409,8 @@ static void transaction(Store *s, const char *path) {
     load_graph(s);
     plan_changes(s);
     check_changes(s);
-    if (s->action != AFFECTED) {
+    if (s->action != AFFECTED && s->affected) {
+      save_model(s);
       for (i = 0; i < s->count; i++) {
         RowInfo *r = s->order[i];
         if (r->affected) {
@@ -387,6 +460,7 @@ static int run(Store *s, const char *path) {
   if (s->status) diagnostic(s);
   else if (fwrite(s->output.data, 1, s->output.size, stdout) != s->output.size) s->status = 2;
   free_kernel(&s->kernel);
+  gguf_free(&s->model);
   free_program(&s->program);
   free_program(&s->input);
   free(s->source);
@@ -399,7 +473,7 @@ static int run(Store *s, const char *path) {
   return s->status;
 }
 
-int store_command(int argc, char **argv) {
+int store_command(int argc, char **argv, const char *model) {
   const char *path = "tiller.db";
   Store s = {0};
   if (argc > 2 && !strcmp(argv[1], "--db")) {
@@ -423,5 +497,7 @@ int store_command(int argc, char **argv) {
       s.action = AFFECTED;
     } else s.action = QUERY;
   } else return -1;
+  if (model && s.action != ADD && s.action != UPDATE && s.action != AFFECTED) return -1;
+  s.model_path = model;
   return run(&s, path);
 }

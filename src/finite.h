@@ -27,9 +27,20 @@ typedef struct {
   unsigned alias; /* canonical test label after the equations */
 } Label;
 
+/* Large finite presentations use component observations instead of a
+ * transcript rank. Only an Axis has a small iterable carrier here. */
+typedef struct {
+  NumericForm form;
+  FxFormat fx;
+  Shape shape;
+  Quotient *element; /* Fx tensor, otherwise NULL for encoded tensors */
+  Encoding encoding;
+} Numeric;
+
 struct Quotient {
+  Numeric *numeric;
   Value *type;
-  unsigned size, count;
+  unsigned size, count; /* size zero denotes a non-enumerated presentation */
   Label *labels;
   Monoid *monoid; /* NULL for a finite test tree */
   unsigned char states[MONOID_LIMIT], rank[MONOID_LIMIT];
@@ -44,6 +55,12 @@ struct Operation {
   unsigned n, label, left, right;
   unsigned length, tests[DEPTH_MAX];
   unsigned char *map;
+  Value **results; /* typed results of a verified fold */
+  NumericForm form;
+  int literal;
+  unsigned step;
+  Quotient **domains; /* at most one tensor and its four indices */
+  Operation *projection;
 };
 
 int same(Kernel *k, Span a, Span b);
@@ -67,6 +84,11 @@ unsigned generate(Quotient *q, Label *label, unsigned input, const unsigned *chi
 void traverse(Kernel *k, Quotient *q, Operation *fold, Value **cases, Position at);
 
 Term data_term(Kernel *k, Binding *env, Expr *e);
+Value *compute_data(Kernel *k, Operation *op, Value **args);
+void enumeration_error(Kernel *k, Position at);
+Term numeric_term(Kernel *k, Binding *env, Expr *e, Value *want);
+Value *compute_numeric(Kernel *k, Operation *op, Value **args);
+int same_numeric(Kernel *k, Quotient *a, Quotient *b);
 Value *point(Kernel *k, Quotient *q, unsigned i);
 Value *specialize_data(Kernel *k, Value *v, Assignment *env);
 int same_data(Kernel *k, Value *a, Value *b);

@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"UNSUPPORTED_GGML_TYPE","def":null,"line":0,"col":0,"message":"unsupported ggml tensor type","hint":"use F32, F16, BF16 or Q8_0"}]}

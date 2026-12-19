@@ -54,10 +54,24 @@ void report_changes(Store *s) {
   out(s, "]");
 }
 
+/* Finish the descriptor even on a short write. The caller owns the
+ * paths and removes only the files it created on failure. */
+static int write_output(int fd, const void *data, size_t size) {
+  const unsigned char *bytes = data;
+  size_t offset = 0;
+  while (offset < size) {
+    ssize_t n = write(fd, bytes + offset, size - offset);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    offset += (size_t)n;
+  }
+  return !close(fd) && offset == size;
+}
+
 static void export_source(Store *s) {
-  Buffer text = {0}, file = {0};
-  size_t i, offset = 0;
-  int fd, error;
+  Buffer text = {0}, file = {0}, model = {0};
+  int fd;
+  size_t i;
   for (i = 0; i < s->count; i++) {
     show_source(s, &text, s->order[i], 0);
     if (text.size > SOURCE_CAP)
@@ -67,20 +81,32 @@ static void export_source(Store *s) {
   append_str(s, &file, "/tiller.tl");
   out(s, ",\"file\":\"tiller.tl\"");
   count(s, "definitions", s->count);
+  if (s->has_weights) {
+    append_str(s, &model, s->arg);
+    append_str(s, &model, "/model.gguf");
+    out(s, ",\"model\":\"model.gguf\",\"model_hash\":");
+    string_json(s, s->model_hash);
+  }
   if (!*s->arg || (mkdir(s->arg, 0755) && errno != EEXIST))
     fail_store(s, 2, "IO", "cannot create the export directory", "check the directory path");
+  /* Reserve both names before writing. A preexisting model must never
+   * be paired with a new complete source, even during a failed export. */
   fd = open(file.data, O_WRONLY | O_CREAT | O_EXCL, 0644);
   if (fd < 0)
     fail_store(s, 2, "IO", "cannot create tiller.tl", "choose a writable directory with no tiller.tl");
-  while (offset < text.size) {
-    ssize_t n = write(fd, text.data + offset, text.size - offset);
-    if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) break;
-    offset += (size_t)n;
+  if (s->has_weights) {
+    int weights = open(model.data, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (weights < 0 || !write_output(weights, s->model.source, s->model.length)) {
+      close(fd);
+      if (weights >= 0) unlink(model.data);
+      unlink(file.data);
+      fail_store(s, 2, "IO", "cannot export model.gguf",
+                 "check disk space and choose a writable directory with no model.gguf");
+    }
   }
-  error = close(fd);
-  if (error || offset != text.size) {
+  if (!write_output(fd, text.data, text.size)) {
     unlink(file.data);
+    if (s->has_weights) unlink(model.data);
     fail_store(s, 2, "IO", "incomplete export", "check available disk space");
   }
 }

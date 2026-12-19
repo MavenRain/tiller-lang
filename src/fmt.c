@@ -12,7 +12,7 @@ static Slot level(ExprKind k) {
     case LAMBDA: case ARROW: case PI: return TERM;
     case PATH: case PATHP: case QUOT: case TRANSPORT: case HCOMP:
     case MAKE: case MULTIPLY: case CONTEXT: case FOLD:
-    case PACK: case OBSERVE: case UNFOLD: return DOMAIN;
+    case PACK: case OBSERVE: case UNFOLD: case NUMERIC: return DOMAIN;
     case APPLY: return APPLICATION;
     default: return ATOM;
   }
@@ -88,6 +88,12 @@ static void mark(const Expr *e, Slot need, Marks *m, const Scope *env) {
       case NAME:
         if (m->visit) m->visit(m->data, e->at, env, 0);
         return;
+      case NUMERIC:
+        if (e->as.numeric.source) mark(e->as.numeric.source, ATOM, m, env);
+        if (e->as.numeric.target) mark(e->as.numeric.target, ATOM, m, env);
+        for (clause = e->as.numeric.entries; clause; clause = clause->next)
+          mark(clause->body, TERM, m, env);
+        return;
       case REFL: case NUMBER: return;
     }
   }
@@ -104,8 +110,9 @@ static char separator(Token prev, Token t) {
   if (prev.kind == TOK_END) return 0;
   if (prev.kind == TOK_COMMENT || t.kind == TOK_DEF || t.kind == TOK_MONOID) return '\n';
   if (t.kind == TOK_COMMENT) return t.at.start.line == prev.at.start.line ? ' ' : '\n';
-  if (prev.kind == TOK_LP || prev.kind == TOK_LBRACE ||
-      t.kind == TOK_RP || t.kind == TOK_RBRACE || t.kind == TOK_COMMA) return 0;
+  if (prev.kind == TOK_LP || prev.kind == TOK_LBRACE || prev.kind == TOK_LS ||
+      t.kind == TOK_RP || t.kind == TOK_RBRACE || t.kind == TOK_RS || t.kind == TOK_COMMA)
+    return 0;
   return ' ';
 }
 

@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":3,"typed":2,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"FOLD_RESPECT","def":"bad","line":3,"col":41,"message":"fold branch did not compute a concrete class","hint":"make each specialized branch return a known finite value"}]}

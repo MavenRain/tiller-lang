@@ -385,8 +385,106 @@ static Expr *binder(Parser *s, unsigned depth, ExprKind kind) {
   return e;
 }
 
+static int numeric_head(Parser look, NumericForm *form) {
+  static const struct { const char *name; NumericForm form; } forms[] = {
+    {"Fx", FX_TYPE}, {"fx", FX_LITERAL}, {"fxAdd", FX_ADD}, {"fxSub", FX_SUB},
+    {"fxMul", FX_MUL}, {"fxDiv", FX_DIV}, {"fxNeg", FX_NEG}, {"fxMax", FX_MAX},
+    {"fxLt", FX_LT}, {"fxEq", FX_EQ}, {"fxLookup", FX_LOOKUP},
+    {"Axis", AXIS_TYPE}, {"coord", COORD}, {"Tensor", TENSOR_TYPE},
+    {"tensor", TENSOR_LITERAL}, {"tensorAt", TENSOR_AT}, {"weights", WEIGHTS},
+    {"dequant", DEQUANT}
+  };
+  Span word = look.tok.at;
+  size_t i, n = word.end - word.start.offset;
+  advance(&look);
+  if (look.tok.kind != TOK_LS && look.tok.kind != TOK_STRING) return 0;
+  for (i = 0; i < sizeof(forms)/sizeof(forms[0]); i++) {
+    if (n == strlen(forms[i].name) &&
+        !memcmp(look.in.source + word.start.offset, forms[i].name, n)) {
+      *form = forms[i].form;
+      return (*form == WEIGHTS) == (look.tok.kind == TOK_STRING);
+    }
+  }
+  return 0;
+}
+
+static int dimensions(Parser *s, Number **tail) {
+  do {
+    Item *item_ptr = item(s);
+    if (!item_ptr) return 0;
+    item_ptr->number.at = s->tok.at;
+    if (!expect(s, TOK_NUMBER, "expected a dimension",
+                "supply a nonempty comma-separated shape")) return 0;
+    *tail = &item_ptr->number;
+    tail = &item_ptr->number.next;
+  } while (accept(s, TOK_COMMA));
+  return 1;
+}
+
+static int entries(Parser *s, unsigned depth, Clause **tail) {
+  if (!expect(s, TOK_LBRACE, "expected {", "write the tensor entries in braces")) return 0;
+  if (accept(s, TOK_RBRACE)) return 1;
+  if (!room(s, depth)) return 0;
+  do {
+    Item *i = item(s);
+    if (!i) return 0;
+    i->clause.body = term(s, depth + 1);
+    if (!i->clause.body) return 0;
+    *tail = &i->clause;
+    tail = &i->clause.next;
+  } while (accept(s, TOK_COMMA));
+  return expect(s, TOK_RBRACE, "expected a comma or }", "close the tensor entries");
+}
+
+static Expr *numeric(Parser *s, unsigned depth, NumericForm form) {
+  Expr *e = node(s, NUMERIC, s->tok.at.start);
+  if (!e) return NULL;
+  e->as.numeric.form = form;
+  advance(s);
+  if (form == WEIGHTS) {
+    e->as.numeric.literal = s->tok.at;
+    advance(s);
+  } else {
+    advance(s); /* numeric_head checked the opening bracket. */
+    if (form == FX_TYPE || form == TENSOR_TYPE || form == AXIS_TYPE || form == COORD) {
+      if (!dimensions(s, &e->as.numeric.dims)) return NULL;
+    } else {
+      e->as.numeric.source = atom(s, depth);
+      if (!e->as.numeric.source) return NULL;
+      if (form == FX_LT || form == FX_EQ) {
+        if (!expect(s, TOK_COMMA, "expected a comparison result type",
+                    "write the scalar and Boolean types separated by a comma")) return NULL;
+        e->as.numeric.target = atom(s, depth);
+        if (!e->as.numeric.target) return NULL;
+      }
+    }
+    if (!expect(s, TOK_RS, "expected ]", "close the numeric parameters")) return NULL;
+    if (form == FX_LITERAL || form == FX_DIV || form == FX_LOOKUP || form == COORD) {
+      e->as.numeric.literal = s->tok.at;
+      /* Preserve an identifier as a nonliteral for the division diagnostic.
+       * A name is never evaluated to decide whether a divisor is admissible. */
+      if (!accept(s, TOK_SIGNED) && !accept(s, TOK_NUMBER) &&
+          !(form == FX_DIV && accept(s, TOK_NAME))) {
+        unexpected(s, "expected an integer literal", "write a signed decimal integer");
+        return NULL;
+      }
+      if (form == FX_LOOKUP && !number(s, &e->as.numeric.step)) return NULL;
+    } else if (form == TENSOR_TYPE && s->tok.kind == TOK_STRING) {
+      e->as.numeric.literal = s->tok.at;
+      advance(s);
+    } else if (form == TENSOR_TYPE || form == DEQUANT) {
+      e->as.numeric.target = atom(s, depth);
+      if (!e->as.numeric.target) return NULL;
+    } else if (form == TENSOR_LITERAL && !entries(s, depth, &e->as.numeric.entries))
+      return NULL;
+  }
+  e->at.end = s->end;
+  return e;
+}
+
 static Expr *term(Parser *s, unsigned depth) {
   Expr *e;
+  NumericForm form;
   if (s->tok.kind == TOK_LP && starts_pi(*s)) return binder(s, depth, PI);
   switch (s->tok.kind) {
     case TOK_FUN: return binder(s, depth, LAMBDA);
@@ -400,7 +498,10 @@ static Expr *term(Parser *s, unsigned depth) {
     case TOK_UNFOLD: e = operation(s, depth, UNFOLD); break;
     case TOK_PATH: case TOK_PATHP: e = path(s, depth); break;
     case TOK_TRANSPORT: case TOK_HCOMP: e = kan(s, depth); break;
-    default: e = application(s, depth); break;
+    default:
+      if (s->tok.kind == TOK_NAME && numeric_head(*s, &form)) e = numeric(s, depth, form);
+      else e = application(s, depth);
+      break;
   }
   if (!e || s->tok.kind != TOK_ARROW) return e;
   if (!room(s, depth)) return NULL;

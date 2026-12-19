@@ -1,4 +1,5 @@
 #include "finite.h"
+#include <string.h>
 
 Value interval = {.kind = INTERVAL};
 Value zero = {.kind = ZERO};
@@ -124,7 +125,7 @@ static Value *under(Kernel *k, Value *v, Assignment *env) {
       if (v->kind == COERCION) return transport(k, x, y);
       return compose(k, x, restrict_system(k, v->as.kan.walls, env), y);
     case SUSPENDED: return specialize_data(k, v, env);
-    case FINITE: case POINT: case MONOID:
+    case FINITE: case POINT: case MONOID: case SCALAR: case STORED:
     case ZERO: case ONE: case INTERVAL: case SORT: case UNIVERSE: return v;
   }
   return v;
@@ -166,6 +167,15 @@ static int equal(Kernel *k, Value *a, Value *b) {
   switch (a->kind) {
     case UNIVERSE: return a->as.level == b->as.level;
     case FINITE: return same_quotient(k, a->as.finite, b->as.finite);
+    case SCALAR:
+      return fx_eq(a->as.scalar.value, b->as.scalar.value) &&
+             convert(k, a->as.scalar.of->type, b->as.scalar.of->type);
+    case STORED: {
+      const Weight *x = a->as.weight, *y = b->as.weight;
+      if (x == y) return 1;
+      if (x->encoding != y->encoding || !same_shape(&x->shape, &y->shape)) return 0;
+      return x->bytes == y->bytes && !memcmp(x->data, y->data, x->bytes);
+    }
     case POINT:
       return a->as.point.index == b->as.point.index &&
              convert(k, a->as.point.of->type, b->as.point.of->type);

@@ -51,6 +51,12 @@ struct Store {
 
   Program input, program;
   Kernel kernel;
+  const char *model_path;
+  Model model;
+  size_t version;
+  const char *old_model;
+  char model_hash[DIGEST_SIZE];
+  int has_weights;
   char *source;
   RowInfo *rows, **names, **order;
   size_t count, slots;
@@ -94,7 +100,8 @@ void show_source(Store *s, Buffer *b, RowInfo *row, int signature);
 char *signature_hash(Store *s, const char *source);
 void read_store(Store *s);
 void report_changes(Store *s);
-int store_command(int argc, char **argv);
+int model_diagnostic(Diagnostic *e, ModelIssue error);
+int store_command(int argc, char **argv, const char *model);
 char *load_source(const char *path, Program *p);
 
 #endif

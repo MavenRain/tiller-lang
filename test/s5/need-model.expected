@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"MODEL_REQUIRED","def":"bad","line":1,"col":34,"message":"weights need a bound model","hint":"pass --gguf FILE before the command"}]}

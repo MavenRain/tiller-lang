@@ -81,8 +81,6 @@ static void closed(Kernel *k, Operation *op, Expr *e) {
   }
 }
 
-static Value *compute(Kernel *k, Operation *op, Value **args);
-
 static Value *fold_node(Kernel *k, Operation *op, Value **args, Value *v) {
   Operation *make = v->as.suspended.op;
   Value **xs = v->as.suspended.args;
@@ -95,7 +93,7 @@ static Value *fold_node(Kernel *k, Operation *op, Value **args, Value *v) {
     unsigned j;
     for (j = 0; j < op->q->count; j++) child[j] = args[j];
     child[j] = xs[i];
-    result = apply(k, result, compute(k, op, child), NULL);
+    result = apply(k, result, compute_data(k, op, child), NULL);
   }
   return result;
 }
@@ -105,7 +103,7 @@ static Value *cells(Kernel *k, Operation *op, Value **args) {
   Value *x = op->n ? args[op->n - 1] : NULL;
   unsigned i, word;
   if (op->kind == FOLD) {
-    if (x->kind == POINT) return point(k, op->other, op->map[x->as.point.index]);
+    if (x->kind == POINT) return op->results[x->as.point.index];
     if (x->kind == SUSPENDED && x->as.suspended.op->kind == MAKE)
       return fold_node(k, op, args, x);
     return NULL;
@@ -215,13 +213,16 @@ static Value *project(Kernel *k, Operation *op, Value **args) {
   return NULL;
 }
 
-static Value *compute(Kernel *k, Operation *op, Value **args) {
+Value *compute_data(Kernel *k, Operation *op, Value **args) {
   Value *v = NULL;
   enter(k);
-  if (op->q->monoid) v = cells(k, op, args);
+  if (op->kind == NUMERIC) v = compute_numeric(k, op, args);
+  else if (op->q->monoid) v = cells(k, op, args);
   else if (op->kind == PACK) {
-    int code = encode(k, op->q, args, NULL, 1, NULL);
-    if (code >= 0) v = point(k, op->q, (unsigned)code);
+    if (op->q->size) {
+      int code = encode(k, op->q, args, NULL, 1, NULL);
+      if (code >= 0) v = point(k, op->q, (unsigned)code);
+    }
   } else if (op->kind == UNFOLD) {
     Value *seed = args[op->n - 1];
     if (seed->kind == POINT) v = point(k, op->q, op->map[seed->as.point.index]);
@@ -246,6 +247,7 @@ Term data_term(Kernel *k, Binding *env, Expr *e) {
   Clause *cases = e->as.data.cases;
   op->kind = e->kind;
   op->q = q;
+  if (q->numeric) operation_error(k, at);
   if (!!q->monoid != (e->kind == MAKE || e->kind == MULTIPLY ||
                       e->kind == CONTEXT || e->kind == FOLD)) operation_error(k, at);
   if (e->kind == MAKE) {
@@ -284,6 +286,8 @@ Term data_term(Kernel *k, Binding *env, Expr *e) {
         domains[parameters++] = q->type;
         type = op->other->type;
       } else {
+        if (!q->size || !op->other->size || op->other->size > CLASS_LIMIT)
+          enumeration_error(k, at);
         fixed += q->count;
         domains[parameters++] = op->other->type;
       }
@@ -294,7 +298,7 @@ Term data_term(Kernel *k, Binding *env, Expr *e) {
   if (fixed) {
     handlers(k, env, op, cases, args, 0, at);
     if (e->kind == FOLD) {
-      op->map = storage(k, q->size);
+      op->results = storage(k, q->size * sizeof(Value *));
       traverse(k, q, op, args, at);
     } else {
       check_aliases(k, op, cases, args);
@@ -307,7 +311,7 @@ Term data_term(Kernel *k, Binding *env, Expr *e) {
     }
   }
   for (i = 0; i < parameters; i++) args[fixed + i] = fresh(k);
-  body = compute(k, op, args);
+  body = compute_data(k, op, args);
   while (parameters) {
     i = --parameters;
     body = bind_value(k, FUNCTION, domains[i], args[fixed + i], body);
@@ -321,7 +325,7 @@ Value *specialize_data(Kernel *k, Value *v, Assignment *env) {
   Value **args = storage(k, op->n * sizeof(Value *));
   unsigned i;
   for (i = 0; i < op->n; i++) args[i] = substitute(k, v->as.suspended.args[i], env);
-  return compute(k, op, args);
+  return compute_data(k, op, args);
 }
 
 int same_data(Kernel *k, Value *a, Value *b) {
@@ -330,7 +334,9 @@ int same_data(Kernel *k, Value *a, Value *b) {
   if (x->kind != y->kind || x->n != y->n || x->label != y->label ||
       x->length != y->length || x->left != y->left || x->right != y->right ||
       !convert(k, x->q->type, y->q->type)) return 0;
-  if (x->other && !convert(k, x->other->type, y->other->type)) return 0;
+  if (x->form != y->form || x->literal != y->literal || x->step != y->step) return 0;
+  if (!!x->other != !!y->other || (x->other && !convert(k, x->other->type, y->other->type)))
+    return 0;
   for (i = 0; i < x->length; i++)
     if (x->tests[i] != y->tests[i]) return 0;
   for (i = 0; i < x->n; i++)
@@ -348,14 +354,19 @@ static Term operand(Kernel *k, Value *v, Quotient *type) {
   Value **args;
   Quotient *q;
   unsigned i, j;
-  if (type && (v->kind == VARIABLE || v->kind == NEUTRAL_APP))
+  if (type && type->size && (v->kind == VARIABLE || v->kind == NEUTRAL_APP))
     return (Term){type->type, v};
   if (v->kind != SUSPENDED) return found;
   enter(k);
   op = v->as.suspended.op;
   args = v->as.suspended.args;
   q = op->q;
-  if (op->kind == OBSERVE) {
+  if (op->kind == NUMERIC) {
+    for (i = 0; i < op->n && !found.value; i++) {
+      spend(k);
+      found = operand(k, args[i], op->domains ? op->domains[i] : NULL);
+    }
+  } else if (op->kind == OBSERVE) {
     j = 1;
     for (i = 0; i < op->length && !found.value; i++) {
       Quotient *input = q->labels[op->tests[i]].input;
@@ -385,13 +396,45 @@ static Quotient *packed_type(Value *v) {
   return v->as.suspended.op->q;
 }
 
+/* Compare unranked records by every independent test. This also supplies
+ * eta for a rigid table when its sole occurrence is under an index binder. */
+static int same_record(Kernel *k, Quotient *q, Value *a, Value *b) {
+  unsigned i, j;
+  for (i = 0; i < q->count; i++) {
+    Label *l = q->labels + i;
+    Operation *op;
+    if (l->alias != i) continue;
+    op = storage(k, sizeof(*op));
+    op->kind = OBSERVE;
+    op->q = q;
+    op->n = l->input ? 2 : 1;
+    op->length = 1;
+    op->tests[0] = i;
+    for (j = 0; j < l->width; j++) {
+      Value **x = storage(k, op->n * sizeof(Value *));
+      Value **y = storage(k, op->n * sizeof(Value *));
+      Value *left, *right;
+      x[0] = a;
+      y[0] = b;
+      if (l->input) x[1] = y[1] = point(k, l->input, j);
+      left = compute_data(k, op, x);
+      right = compute_data(k, op, y);
+      if (!convert(k, left, right)) return 0;
+    }
+  }
+  return 1;
+}
+
 /* Rigid applications use the same whole-atom substitution as face
  * restrictions. Compare at every class, with the normal depth and fuel
  * bounds on each specialization. A counterexample ends the search. */
 int finite_cases(Kernel *k, Value *a, Value *b) {
-  Term atom = operand(k, a, packed_type(b));
-  Quotient *q;
+  Term atom;
+  Quotient *q = packed_type(a);
   unsigned i;
+  if (!q) q = packed_type(b);
+  if (q && !q->size) return same_record(k, q, a, b);
+  atom = operand(k, a, packed_type(b));
   if (!atom.value) atom = operand(k, b, packed_type(a));
   if (!atom.value) return 0;
   q = atom.type->as.finite;

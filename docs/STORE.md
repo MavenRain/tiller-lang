@@ -41,7 +41,7 @@ such as [same.tl](../test/s4/same.tl) intentionally has a standalone
 | `update FILE` | Check replacements and additions together, retaining omitted definitions. |
 | `affected FILE` or `query affected FILE` | Perform the same checks using a read-only snapshot. Return proposed identities and counts. |
 | `rename OLD NEW` | Require a fresh identifier and change one row of `names`. |
-| `export DIR` | Create `DIR` if needed and write a complete canonical `tiller.tl` in dependency order. Refuse to overwrite an existing path. |
+| `export DIR` | Write canonical `tiller.tl` in dependency order and `model.gguf` for live weight bindings. Refuse to overwrite existing paths. |
 | `query FORM ARG` | Return the result array for a read-only query. |
 
 A valid invocation emits one `tiller-store-v1` JSON line. Check `ok` and
@@ -75,6 +75,68 @@ as one argument. Signature matching uses structural identity. Conversion
 during type checking can equate additional signatures, for example an
 alias and its unfolding.
 
+## Model snapshots
+
+The [reader](GGUF.md) validates a supplied `--gguf FILE` before using
+its contents. Place this flag before `--db`. A database with live weight
+bindings stores one complete model snapshot, up to 16 MiB. Retain the
+database as carefully as the model itself. Standalone `check` never
+consults the database. Try this with a fresh store and export directory
+after `make check`.
+
+```text
+build/langc --gguf build/tiny.gguf --db build/model.db add test/s5/model.tl
+build/langc --db build/model.db add test/s5/reopen.tl
+build/langc --db build/model.db add test/s5/source-type.tl
+build/langc --gguf build/changed.gguf --db build/model.db affected test/s0/empty.tl
+build/langc --gguf build/changed.gguf --db build/model.db affected test/s5/update.tl
+build/langc --gguf build/changed.gguf --db build/model.db update test/s5/update.tl
+build/langc --db build/model.db query history raw
+build/langc --db build/model.db export build/model-view
+build/langc --gguf build/model-view/model.gguf check --json build/model-view/tiller.tl
+```
+
+The second and third commands restore the checked weights without the
+original path. The first preview changes just the model. The test
+`fixed` still expects numerator 384, so the change fails. The next
+preview supplies the revised test for numerator 512. This checks the
+new binding and all affected obligations together. The example reports
+11 affected, 9 rechecked and 2 relinked, with one test, one contract,
+one ordinary law and three proofs. The update commits the same plan.
+
+* The model identity is SHA3-256 of the entire file, including metadata
+  and padding. Paths do not enter it. This conservative choice invalidates
+  every direct binding when even one byte changes.
+* A `weights` occurrence inserts an internal token `!DIGEST` before its
+  quoted name in the canonical bytes. The digest is 64 lowercase hex
+  digits. A binding in the declared type therefore also changes the
+  type hash. A storage encoding alone has no pin. A digest change
+  replaces the pins of omitted definitions too, before recomputing hashes
+  in dependency order. Ordinary references propagate the change.
+* Store commands that load the graph verify the saved bytes against the
+  digest and the live pins against the saved identity. A mismatch is
+  `STORE_FORMAT`. Reopening rebuilds semantic values from the snapshot.
+  A weight operation receives a full body check. Ordinary aliases and
+  applications can still relink when their signatures are stable.
+  An unchanged input file with the same model has no affected bindings.
+* `add` cannot replace an existing model (`MODEL_CHANGED`). Use
+  `affected` or `query affected` to preview and `update` to apply. A
+  model-only change can use an empty source. The model row, names,
+  history, graph, obligations and type cache share one transaction.
+  A failed check or SQL write leaves the old model and judgments intact.
+  The last live weight disappearing removes the model row. Historical
+  canonical bytes and identities remain queryable. The database retains
+  only the current model bytes.
+* A model-backed export writes `tiller.tl` and `model.gguf` and reports
+  `model_hash`. Use the exported model when rechecking or adding the text
+  to another store. Internal pins are omitted from text and recomputed
+  from the supplied file. Export reserves both paths with exclusive
+  creation and finishes writing the model before the source. It removes
+  its new files on a reported write error. The pair of files is outside
+  SQLite's transaction. An interruption can leave an incomplete export.
+  Use a fresh directory and require a successful result before importing.
+  Rename still changes just the indexed name row without reading weights.
+
 ## What is hashed
 
 An immutable declaration is a byte string in the following format.
@@ -91,6 +153,7 @@ An immutable declaration is a byte string in the following format.
 3. Replace every global use with `#` and the target's 64 lowercase hex
    digits. This includes types, named monoids, field annotations, clauses,
    faces and tubes. A label with the same spelling is still a label.
+   Include the model pin at each weight occurrence as specified above.
 4. Join tokens with a single ASCII space, without a trailing space, LF or
    NUL. Hash exactly those bytes using SHA3-256. The output encoding is
    lowercase hexadecimal. A type hash uses just the resolved tokens between
@@ -106,7 +169,15 @@ rename to a former local spelling cannot capture a global use.
 
 ## Stored rows and transactions
 
-The application ID is 0x544c5234 and the schema version is 1. A store is
+The application ID remains 0x544c5234. S5 creates schema version 2.
+Version 1 stores from S4 can be opened directly. Their original canonical
+identities remain valid. The first changing add or update creates the
+model table and sets version 2 inside the checked transaction. Queries,
+rename, no-op updates, previews and failed transactions leave version 1
+unchanged. The S4 binary cannot open version 2. Keep a copy before
+editing if access with the older compiler is needed.
+
+A store is
 a local compiler artifact. Open stores from trusted producers. The hashes
 give content identities and do not authenticate a publisher. To check a
 text view independently, add it to a fresh database.
@@ -120,6 +191,7 @@ text view independently, add it to a fresh database.
 | `typecache(hash,verdict)` | A checked declaration, with a stronger `parametric` verdict for bodies that admit direct relinking |
 | `obligations(hash,subject,kind,last)` | Successful test, law, contract or proof for each direct subject hash, or the obligation itself if closed. `last` gives the most recent successful revision. |
 | `history(revision,meta,hash)` | Versions of a binding in transaction order. A rename retains the binding and adds no version. |
+| `model(id,hash,bytes)` | At most one current model, with ID 1, SHA3-256 identity and the complete GGUF BLOB. |
 
 Two names can have identical content and different future edits. The hash
 DAG alone cannot distinguish which one a caller selected. The ordered

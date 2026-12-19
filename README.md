@@ -2,7 +2,7 @@
 
 tiller is a language in development for Representation Engineering on GGUF models. Its design calls for a total, univalent, cubical kernel, an augmented GGUF target and hash-based zero-knowledge proofs of execution.
 
-**S4 stores checked definitions and updates them in one transaction.** Try the [portable store walkthrough](docs/STORE.md) for a successful update and a rejected change that preserves the previous state.
+**S5 checks fixed point programs and binds GGUF v3 weights.** Start with [the model walkthrough](docs/GGUF.md) or [the portable store](docs/STORE.md#model-snapshots). The current gate uses a tiny local model. The forward pass, executor and execution proofs remain planned work.
 
 For finite data, start with a [Boolean product](test/s3/boolean.tl), a [bounded history](test/s3/suffix.tl), a [table](test/s3/table.tl) or the [defined twisted interval](test/s3/tw2.tl). See the [kernel guide](docs/KERNEL.md) for the rules and the [plan](docs/PLAN.md) for model and proof tooling.
 
@@ -29,6 +29,8 @@ build/langc fmt test/s1/syntax.tl
 build/langc fmt --check test/s1/laws.tl
 build/langc check --json test/s2/transport.tl
 build/langc check --json test/s3/boolean.tl
+build/langc check --json test/s5/table.tl
+build/langc --gguf build/tiny.gguf check --json test/s5/blocks.tl
 build/langc --db build/demo.db add test/s4/ledger.tl
 build/langc --db build/demo.db affected test/s4/same.tl
 ```
@@ -44,7 +46,8 @@ The transport file checks eight declarations and discharges six laws. The Boolea
 | `src/` | CLI, lexer, parser, AST, formatter, type checker, evaluator and store |
 | `test/` | Tiller fixtures, expected outputs and C test drivers |
 | `docs/SYNTAX.md` | Grammar, formatting rules and diagnostics |
-| `docs/STORE.md` | Commands, resolved identities, type reuse and rollback |
+| `docs/GGUF.md` | Binding, encodings, reader limits and measured errors |
+| `docs/STORE.md` | Commands, model snapshots, resolved identities, type reuse and rollback |
 | `docs/KERNEL.md` | Judgments, equality, finite faces, Kan operations and limits |
 | `docs/USER-ASK.md` | The requirements, verbatim |
 | `docs/DESIGN.md` | The design and the open decisions |

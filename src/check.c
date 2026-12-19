@@ -376,7 +376,7 @@ static Term kan(Kernel *k, Binding *env, Expr *e) {
 }
 
 /* Bidirectional checking and evaluation share the local environment.
- * Only path introductions and lambdas need an expected type. */
+ * A weight binding needs the expected shape and storage encoding here. */
 Term evaluate(Kernel *k, Binding *env, Expr *e, Value *want) {
   Term t = {0};
   enter(k);
@@ -403,6 +403,7 @@ term:
              "use a quotient constructor or a static bound");
       break;
     case QUOT: t = quotient(k, env, e); break;
+    case NUMERIC: t = numeric_term(k, env, e, want); break;
     case MAKE: case CONTEXT: case FOLD: case MULTIPLY:
     case OBSERVE: case UNFOLD: case PACK: t = data_term(k, env, e); break;
   }

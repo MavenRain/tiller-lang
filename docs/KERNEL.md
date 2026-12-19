@@ -129,7 +129,8 @@ well-typed tube in the ambient context. Check all walls before reducing.
 
 ## Finite data
 
-The only way to introduce a data type is `quot`. All its parameters,
+The only data former is `quot`, including the compact numeric
+presentations below. All its parameters,
 answers and query domains must normalize to known finite quotients.
 The signature may refer to earlier quotients, including aliases.
 The type itself inhabits `Type`. An unknown type variable has no
@@ -275,6 +276,92 @@ and checks every pair. This defined example leaves the kernel's
 Dedekind interval unchanged. Primitive swap, Glue and full univalence
 remain later work.
 
+## Numeric presentations
+
+S5 uses compact presentations of the same two finite quotients. No
+machine float, unbounded integer or unrestricted array type enters a
+judgment. See the [source forms](SYNTAX.md#numeric-forms).
+
+* The carrier for `Fx [b, s]` is the cyclic observation of the empty
+  word and a successor letter modulo 2^b. The identity context separates
+  the residues. Choose the signed representative in
+  [-2^(b-1), 2^(b-1)-1]. The layout includes both b and s, even when two
+  layouts have equal cardinality. A value denotes its numerator times 2^-s.
+* `Axis [d]` is a cyclic observation of order d with representatives
+  0 through d-1. Its constructors check bounds. Coordinates of
+  different dimensions have distinct types.
+* A tensor is the graph of nested depth-one cocells, with one query for
+  each coordinate on an axis. For dimensions d0 through dk, the address
+  of i0 through ik is i0 + d0*(i1 + d1*(... + d(k-1)*ik)). Positive
+  dimensions, the checked product and the coordinate types imply a
+  position strictly below the element count. Every literal supplies
+  exactly that many Fx answers. Compare the shape and element type
+  before comparing the answers in order.
+* Encoded tensors observe the validated storage bytes. For Q8_0 a block
+  includes its shared scale. Compare shape, encoding and exact bytes.
+  Distinct representations such as the two floating zeroes can have the
+  same decoded value. [Dequantization](GGUF.md) is a total map into an
+  Fx tensor of the same shape.
+
+These presentations inhabit the kernel's finite judgment. Their compact
+constructors and eliminators implement the specific observations above.
+The S3 monoid tables and transcript ranks keep their original bounds.
+A depth-one record with an unranked answer keeps checked handlers and
+compares each independent test at every index, including when comparing
+a reconstruction with a rigid table. See [table eta](../test/s5/compact-eta.tl)
+and its [counterexample](../test/s5/false-eta.tl). The checker never treats
+an unavailable enumeration as an empty carrier. It refuses unranked
+generator inputs, query indices and unfolding states. A cell fold can
+retain a concrete Fx or stored answer for each reachable class. All
+representatives still have to agree.
+
+### Scaling and arithmetic
+
+A numerator n is stored as n modulo the Goldilocks prime
+p = 2^64 - 2^32 + 1. The scale is static. For field interpretation,
+multiply the residue by the inverse of 2^s. A signed lift is unique in
+the supported range. The largest magnitude of an unscaled product is
+2^30, well below p/2 and within a signed 32-bit host integer.
+
+Let C clamp to the declared numerator range and R round to the nearest
+integer with ties to even. On magnitudes, divide to obtain quotient q
+and remainder r. Increment q when r exceeds the distance to the next
+integer, or when those distances are equal and q is odd. Restore the sign,
+then clamp. This handles negative ties and negation of the minimum.
+
+| Operation | Numerator result |
+| --- | --- |
+| Addition and subtraction | C(x + y) and C(x - y) |
+| Negation | C(-x) |
+| Multiplication | C(R(x*y / 2^s)) |
+| Division by a nonzero integer literal d | C(R(x / d)) |
+| Maximum | Greater signed numerator |
+| Less than and equality | Rank 1 if true, rank 0 otherwise, in the supplied two-cell quotient |
+
+There are no implicit conversions between layouts. The checker rejects
+out-of-range literals before evaluation. A variable, a computed term
+or a named constant cannot supply d. The [arithmetic](../test/s5/arithmetic.tl),
+[rounding](../test/s5/rounding.tl) and [comparison](../test/s5/compare.tl)
+laws use precise record observations. The [C oracle](../test/fx.c)
+independently checks the field embedding and rounding against numerical
+references at all 135 layouts.
+
+### Tables and open evaluation
+
+For an indexed depth-one cocell T with m possible indices and Fx answers,
+`fxLookup [T] a h` selects rank
+`min(m - 1, floor(max(0, x - a) / h))` from the signed numerator x.
+The strictly positive literal stride makes this total. The result is
+the ordinary observation at that index, even for an open table.
+
+Open operations retain their layout, literal parameters and operands.
+Application specializes those operands and retries the computation.
+Cases on a finite axis still use the shared fuel and depth budgets.
+No case split enumerates an unranked scalar, record or tensor. Syntactic
+diagonal reductions include x minus itself, strict comparison of x with
+itself, self-equality and maximum of equal arguments. Other open laws
+may remain undecided and fail conversion.
+
 ## Bounds and progress
 
 The checker allows 200,000 units per definition and at most 384 active
@@ -290,6 +377,13 @@ at most 32 independent queries and 256 transcript classes. Zero is a
 valid saturation cap or suffix length. Cyclic order must be positive.
 Generated tables must meet the same size limit as explicit ones.
 A finite construction can still exhaust the per-declaration fuel.
+
+S5 admits widths 2 through 16 and fractional bits 0 through b-1.
+A tensor has 1 through 4 axes and at most 1024 elements. A rankable
+axis can support ordinary enumeration as a parameter or state up to
+256 classes, subject to the other signature bounds. Each compact
+record still has at most 32 independent tests. Its depth is one.
+The numeric rules use the same arena, fuel and depth limits.
 
 A syntax failure prevents typing the file. Otherwise the first failing
 definition leaves a checked prefix. Each completed definition counts

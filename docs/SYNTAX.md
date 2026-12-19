@@ -66,7 +66,7 @@ term        = "fun" "(" name ":" term ")" "=>" term
             | domain [ "->" term ]
 domain      = application | "Path" atom atom atom | "PathP" atom atom atom
             | "transport" atom atom | "hcomp" atom system atom | quotient
-            | operation
+            | operation | numeric
 application = atom { atom }
 atom        = name | number | "refl" | "(" term ")"
 system      = "{" [ wall { "," wall } ] "}"
@@ -84,6 +84,20 @@ operation   = "make" atom name | "multiply" atom | "context" atom number number
             | "observe" atom "{" [ name { "," name } ] "}"
 clauses     = "{" [ clause { "," clause } ] "}"
 clause      = name "=>" term
+numeric     = "Fx" "[" number "," number "]"
+            | "fx" "[" atom "]" signed
+            | ("fxAdd" | "fxSub" | "fxMul" | "fxNeg" | "fxMax") "[" atom "]"
+            | ("fxLt" | "fxEq") "[" atom "," atom "]"
+            | "fxDiv" "[" atom "]" signed
+            | "fxLookup" "[" atom "]" signed number
+            | "Axis" "[" number "]" | "coord" "[" number "]" number
+            | "Tensor" "[" dimensions "]" (atom | quoted)
+            | "tensor" "[" atom "]" "{" [ term { "," term } ] "}"
+            | "tensorAt" "[" atom "]" | "weights" quoted
+            | "dequant" "[" atom "]" atom
+dimensions  = number { "," number }
+signed      = [ "-" ] number
+quoted      = '"' { printable ASCII other than '"' } '"'
 ```
 
 * The role is present only before a separate name. The marker words can
@@ -111,9 +125,9 @@ clause      = name "=>" term
   includes N. Write `(quot (cell {tick}) by Sat) N` to parse an application
   of the quotient. These S1 syntax examples need concrete descriptions
   to pass checking.
-* Numbers are decimal bounds and indices. Write 0 or omit leading zeroes.
-  A number in a value position is refused. An observer application is
-  checked against one of the forms below.
+* Numbers supply bounds, indices and numeric parameters. Write 0 or omit
+  leading zeroes. A bare numeral in a value position is refused. An observer
+  application is checked against one of the forms below.
 
 The parser permits 128 nested groups, binder scopes, arrow codomains,
 tubes, field annotations and clause bodies along a branch. It processes
@@ -147,7 +161,8 @@ two individual labels with the same query and answer types.
 A cocell uses `by Depth d`, with 1 <= d <= 8. Each test needs a finite
 answer type or a query of the form `Index -> Answer`. Omit `arity` and
 images. The independent tests, counting all index choices, must fit in
-32 queries and their transcripts in 256 classes. See the
+32 queries. Enumerated transcripts must fit in 256 classes. Depth-one
+records with compact numeric answers compare by individual tests. See the
 [cardinality rule](KERNEL.md#cocells-and-finite-tests).
 
 | Operation | Type or result |
@@ -165,13 +180,51 @@ signature exactly once. A test path can repeat a label. Use the
 [query tree](../test/s3/query-tree.tl) examples for dependent and
 indexed uses.
 
+## Numeric forms
+
+The words in the numeric grammar are contextual. A numeric form starts
+with its name followed by `[`, or with `weights` followed by a quoted
+token. They still work as [ordinary names and labels](../test/s5/open.tl).
+The lexer takes a minus sign and its digits as one token. There is no
+escape syntax in a quoted token. The empty token parses but cannot name
+a tensor. The checker enforces the number of parameters and literal
+restrictions, including rejecting an identifier in the divisor slot.
+
+These forms occupy a domain slot. Parenthesize a form used as an operand
+or as the head of an application. For example, see
+[arithmetic](../test/s5/arithmetic.tl), [table](../test/s5/table.tl),
+[shape](../test/s5/shape.tl) and [binding](../test/s5/floats.tl).
+
+| Form | Judgment |
+| --- | --- |
+| `Fx [b, s]` | Signed b-bit numerator scaled by 2^-s. Require 2 ≤ b ≤ 16 and 0 ≤ s < b. |
+| `fx [F] n` | Literal at fixed point type F. The signed numerator n must fit F. |
+| `fxAdd [F]`, `fxSub [F]`, `fxMul [F]`, `fxMax [F]` | F → F → F |
+| `fxNeg [F]`, `fxDiv [F] d` | F → F. The divisor d is an unscaled nonzero integer literal from -32768 to 32767. |
+| `fxLt [F, B]`, `fxEq [F, B]` | F → F → B. Two distinct nullary cells of B supply false, then true. |
+| `fxLookup [T] a h` | T → F → F for a depth-one table T with one indexed F answer. Origin a fits F and stride h is 1 through 32767, both in numerator units. |
+| `Axis [n]`, `coord [n] i` | Index type for n positions, 1 through 1024, and a coordinate with 0 ≤ i < n. |
+| `Tensor [d1, ..., dk] F` | Tensor of fixed point values with one to four positive dimensions, product at most 1024. |
+| `tensor [V] {x, ...}` | Exactly one value of the element type per position of tensor V. The first axis varies fastest. |
+| `tensorAt [V]` | V → Axis [d1] → ... → Axis [dk] → F. A wrong axis fails at the offending argument. |
+| `Tensor [d1, ..., dk] "Q"` | Stored tensor. Q is F32, F16, BF16 or Q8_0. For Q8_0 the first dimension must be divisible by 32. |
+| `weights "NAME"` | Check against an expected encoded tensor type and the bound model. |
+| `dequant [F] w` | Infer an encoded tensor type for w and return a tensor of the same shape with element type F. |
+
+Write 0 once. Neither leading zeroes nor negative zero are canonical
+numerators. For `F` defined as `Fx [16, 8]`, the literal `fx [F] -384`
+denotes -1.5. A table argument between sample points selects the preceding
+sample. Arguments beyond the first or last sample select that endpoint.
+See the [computation rules](KERNEL.md#numeric-presentations) and
+[model reader](GGUF.md) for rounding, limits, and binding details.
+
 ## Canonical text
 
 `langc fmt FILE` writes source to stdout. `langc fmt --check FILE` compares
 bytes and reports `FMT_DIFF` at the first difference. Both leave the file
 untouched. The printer removes redundant grouping, keeps necessary
 parentheses and uses one space between tokens except immediately inside
-delimiters and before a comma. Each definition starts a new line. A comment
+delimiters (including brackets) and before a comma. Each definition starts a new line. A comment
 stays in token order and ends the line. Trailing spaces and tabs in comments
 are trimmed. Empty programs without comments print zero bytes. Other output
 ends with one LF. Output that would exceed the input limit is refused before
@@ -179,7 +232,7 @@ writing any source.
 
 ## Checks and refusals
 
-`langc check --json FILE` writes one `tiller-check-v1` line. The `parsed`
+`langc [--gguf MODEL] check --json FILE` writes one `tiller-check-v1` line. The `parsed`
 count includes complete definitions preceding a syntax error. A file with
 only whitespace or comments succeeds. Typing starts after a complete
 parse. The `typed` count records the successfully checked prefix and
@@ -215,6 +268,12 @@ otherwise. File errors without a source position use line and column zero.
 | 1 | `QUOT_EQUATION`, `QUOT_OPERATION` | Invalid equation or operation on this carrier |
 | 1 | `FOLD_RESPECT` | Branches give unresolved or conflicting class results |
 | 1 | `COCELL_ANSWER`, `OBSERVE_DEPTH` | Inconsistent answers or transitions, or invalid test length |
+| 1 | `FX_SCALE`, `FX_LITERAL`, `FX_TYPE`, `DIV_LITERAL` | Invalid layout, numerator, scalar type or divisor |
+| 1 | `FX_TRUTH`, `FX_TABLE`, `FINITE_ENUM` | Invalid comparison result, table parameters or unavailable small enumeration |
+| 1 | `COORD_RANGE`, `TENSOR_SHAPE`, `TENSOR_SIZE`, `TENSOR_TYPE` | Invalid coordinate, dimensions, entry count or computational tensor |
+| 1 | `STORAGE_TYPE`, `WEIGHT_TYPE`, `WEIGHT_NAME`, `MODEL_REQUIRED` | Missing encoding, expected type, usable name or model |
+| 1 | `TENSOR_MISSING`, `WEIGHT_SHAPE`, `WEIGHT_ENCODING` | Name, shape or encoding mismatch at the bound tensor name |
+| 1 | `GGUF_FORMAT`, `GGUF_NONFINITE`, `UNSUPPORTED_GGML_TYPE` | Invalid model structure, nonfinite tensor data or unsupported encoding |
 | 1 | `FMT_DIFF` | Valid source needs formatting |
 | 2 | `IO`, `IO_SIZE`, `OOM` | File, size or allocation fault |
 

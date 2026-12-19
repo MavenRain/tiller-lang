@@ -12,7 +12,7 @@
 #define ONCE TEST_BUILD "/once.tl"
 #define SAMPLE TEST_BUILD "/sample.tl"
 
-static const char *current;
+static const char *current, *model;
 
 static void require(int ok, const char *what) {
   if (!ok) {
@@ -58,7 +58,10 @@ static void run(const char *verb, const char *flag, const char *file, int want,
     /* A read-only descriptor lets us exercise failed writes on POSIX. */
     if (!freopen(out ? out : "/dev/null", out ? "wb" : "rb", stdout) ||
         !freopen(ERR, "wb", stderr)) _exit(126);
-    if (flag) execl(LANGC, "langc", verb, flag, file, (char *)NULL);
+    if (model && !strcmp(verb, "check")) {
+      if (flag) execl(LANGC, "langc", "--gguf", model, verb, flag, file, (char *)NULL);
+      else execl(LANGC, "langc", "--gguf", model, verb, file, (char *)NULL);
+    } else if (flag) execl(LANGC, "langc", verb, flag, file, (char *)NULL);
     else execl(LANGC, "langc", verb, file, (char *)NULL);
     _exit(127);
   }
@@ -67,12 +70,49 @@ static void run(const char *verb, const char *flag, const char *file, int want,
   output(ERR, diagnostic);
 }
 
+/* Count successful declarations only after exact JSON comparison. An
+ * update fragment with an intentionally missing store name is a refusal. */
+typedef struct { unsigned ok, typed, laws, tests, refused; } Totals;
+static Totals totals;
+
+static void record(int refused) {
+  char line[512], *counts;
+  unsigned parsed = 0, typed = 0, laws = 0, tests = 0;
+  FILE *f;
+  if (refused) {
+    totals.refused++;
+    return;
+  }
+  f = fopen(OUT, "rb");
+  require(f && fgets(line, sizeof(line), f) && !fclose(f), "read counts");
+  counts = strstr(line, "\"parsed\":");
+  require(counts && sscanf(counts, "\"parsed\":%u,\"typed\":%u,\"laws_discharged\":%u,"
+                           "\"tests_passed\":%u", &parsed, &typed, &laws, &tests) == 4,
+          "successful counts");
+  require(parsed == typed, "fully typed success");
+  totals.ok++;
+  totals.typed += typed;
+  totals.laws += laws;
+  totals.tests += tests;
+}
+
+static void verify_totals(const char *group, unsigned ok, unsigned typed, unsigned laws,
+                          unsigned tests, unsigned refused) {
+  printf("%s: %u files, %u successes, %u typed, %u laws, %u tests, %u refusals\n", group,
+         totals.ok + totals.refused, totals.ok, totals.typed, totals.laws, totals.tests, totals.refused);
+  require(!fflush(stdout), "case totals");
+  require(totals.ok == ok && totals.typed == typed && totals.laws == laws &&
+          totals.tests == tests && totals.refused == refused, group);
+  totals = (Totals){0};
+}
+
 static void fixture(const char *file, const char *json, const char *formatted,
                     const char *diagnostic) {
   int refused = *diagnostic != 0;
   current = file;
   run("check", "--json", file, refused, OUT, diagnostic);
   same(OUT, json);
+  record(refused);
   run("check", NULL, file, refused, OUT, diagnostic);
   output(OUT, refused ? "" : "ok\n");
 
@@ -103,6 +143,16 @@ static void boundaries(void) {
   FILE *f;
   size_t i;
   current = SAMPLE;
+  model = TEST_BUILD "/too-large.gguf";
+  f = fopen(model, "wb");
+  require(f && !fseek(f, 16L * 1024L * 1024L, SEEK_SET) && fputc(0, f) == 0 &&
+          !fclose(f), "oversized model");
+  run("check", "--json", "test/s5/direct.tl", 2, OUT, "IO_SIZE 0:0");
+  output(OUT, "\"code\":\"IO_SIZE\"");
+  require(!remove(model), "remove oversized model");
+  run("check", "--json", "test/s5/direct.tl", 2, OUT, "IO 0:0");
+  output(OUT, "\"code\":\"IO\"");
+  model = NULL;
   run("fmt", NULL, "test/s1/laws.tl", 2, NULL, "IO 0:0");
   run("check", "--json", "test/s0/empty.tl", 2, NULL, "IO 0:0");
   run("--version", NULL, NULL, 2, NULL, "IO 0:0");
@@ -328,6 +378,95 @@ static void finite_cases(void) {
   DATA("deep", "");
 }
 
+#define NUMERIC(name, code) CASE("test/s5/" name, "test/s5/" name ".tl", code)
+
+static void numeric_cases(void) {
+  NUMERIC("max-shape", "");
+  NUMERIC("q8-width", "TENSOR_SHAPE 1:19");
+  NUMERIC("bad-axis", "TENSOR_SHAPE 1:19");
+  NUMERIC("wide-input", "FINITE_ENUM 2:35");
+  NUMERIC("wide-state", "FINITE_ENUM 4:21");
+  NUMERIC("bad-fold", "FOLD_RESPECT 3:41");
+  NUMERIC("wrong-origin", "PATH_BOUNDARY 4:139");
+  NUMERIC("false-eta", "PATH_BOUNDARY 6:59");
+  NUMERIC("arithmetic", "");
+  NUMERIC("rounding", "");
+  NUMERIC("compare", "");
+  NUMERIC("table", "");
+  NUMERIC("shape", "");
+  NUMERIC("open", "");
+  NUMERIC("compact-eta", "");
+  NUMERIC("rigid-false", "PATH_BOUNDARY 2:76");
+  NUMERIC("scale", "FX_SCALE 1:19");
+  NUMERIC("width", "FX_SCALE 1:19");
+  NUMERIC("overflow", "FX_LITERAL 2:23");
+  NUMERIC("underflow", "FX_LITERAL 2:23");
+  NUMERIC("huge", "FX_LITERAL 2:23");
+  NUMERIC("minus-zero", "FX_LITERAL 2:23");
+  NUMERIC("zero-divisor", "DIV_LITERAL 2:31");
+  NUMERIC("runtime-divisor", "DIV_LITERAL 2:51");
+  NUMERIC("named-divisor", "DIV_LITERAL 3:31");
+  NUMERIC("mixed-scale", "TYPE_MISMATCH 3:40");
+  NUMERIC("mixed-width", "TYPE_MISMATCH 3:16");
+  NUMERIC("bad-scalar", "FX_TYPE 2:20");
+  NUMERIC("bad-truth", "FX_TRUTH 3:35");
+  NUMERIC("wrong-round", "PATH_BOUNDARY 2:70");
+  NUMERIC("different-open", "PATH_BOUNDARY 2:83");
+  NUMERIC("bad-table", "FX_TABLE 2:26");
+  NUMERIC("zero-step", "FX_TABLE 4:26");
+  NUMERIC("wrong-table", "PATH_BOUNDARY 5:68");
+  NUMERIC("wide-key", "FINITE_ENUM 2:38");
+  NUMERIC("wide-param", "FINITE_ENUM 2:39");
+  NUMERIC("wide-depth", "FINITE_ENUM 2:54");
+  NUMERIC("axis-zero", "TENSOR_SHAPE 1:19");
+  NUMERIC("index-range", "COORD_RANGE 1:33");
+  NUMERIC("rank", "TENSOR_SHAPE 2:19");
+  NUMERIC("zero-axis", "TENSOR_SHAPE 2:19");
+  NUMERIC("product", "TENSOR_SHAPE 2:19");
+  NUMERIC("too-few", "TENSOR_SIZE 3:16");
+  NUMERIC("too-many", "TENSOR_SIZE 3:16");
+  NUMERIC("axis-mismatch", "TYPE_MISMATCH 3:54");
+  NUMERIC("transposed", "TYPE_MISMATCH 4:36");
+  NUMERIC("different-tensor", "PATH_BOUNDARY 3:101");
+  NUMERIC("storage", "TENSOR_TYPE 2:24");
+  NUMERIC("not-storage", "STORAGE_TYPE 3:48");
+  CASE("test/s5/syntax", NULL, "PARSE_EXPECT 2:30");
+  NUMERIC("need-model", "MODEL_REQUIRED 1:34");
+  NUMERIC("unknown-tag", "UNSUPPORTED_GGML_TYPE 1:30");
+  NUMERIC("update", "NAME_UNKNOWN 1:23");
+  NUMERIC("reopen", "NAME_UNKNOWN 1:13");
+  NUMERIC("weight-changed", "NAME_UNKNOWN 1:11");
+  NUMERIC("wrong-store-shape", "");
+  NUMERIC("wrong-store-encoding", "");
+  CASE("test/s5/unclosed", NULL, "LEX_CHAR 1:39");
+  model = TEST_BUILD "/changed.gguf";
+  NUMERIC("changed", "PATH_BOUNDARY 9:55");
+  model = TEST_BUILD "/nonfinite.gguf";
+  NUMERIC("nonfinite", "GGUF_NONFINITE 0:0");
+  model = TEST_BUILD "/tiny.gguf";
+  NUMERIC("source-type", "");
+  NUMERIC("floats", "");
+  NUMERIC("blocks", "");
+  NUMERIC("missing", "TENSOR_MISSING 1:39");
+  NUMERIC("shape-mismatch", "WEIGHT_SHAPE 1:42");
+  NUMERIC("encoding", "WEIGHT_ENCODING 1:42");
+  NUMERIC("no-encoding", "WEIGHT_TYPE 2:30");
+  NUMERIC("empty-name", "WEIGHT_NAME 1:39");
+  NUMERIC("model", "");
+  NUMERIC("direct", "");
+  NUMERIC("storage-distinct", "PATH_BOUNDARY 2:71");
+  NUMERIC("bad-name", "WEIGHT_NAME 1:39");
+  model = TEST_BUILD "/truncated.gguf";
+  NUMERIC("broken", "GGUF_FORMAT 0:0");
+  model = TEST_BUILD "/metadata-limit.gguf";
+  NUMERIC("metadata-limit", "GGUF_FORMAT 0:0");
+  model = TEST_BUILD "/unknown.gguf";
+  NUMERIC("unknown-type", "UNSUPPORTED_GGML_TYPE 0:0");
+  model = TEST_BUILD "/unsupported.gguf";
+  NUMERIC("unsupported", "UNSUPPORTED_GGML_TYPE 0:0");
+  model = NULL;
+}
+
 int main(void) {
   CASE("test/s1/laws", "test/s1/laws.tl", "NAME_UNKNOWN 2:16");
   CASE("test/s0/empty", "test/s0/empty.tl", "");
@@ -341,7 +480,9 @@ int main(void) {
   CASE("test/s1/field", NULL, "PARSE_EXPECT 1:40");
   CASE("test/s1/depth", NULL, "PARSE_DEPTH 10:1");
   kernel();
+  totals = (Totals){0};
   finite_cases();
+  verify_totals("s3", 25, 338, 59, 0, 74);
   CASE("test/s4/ledger", "test/s4/ledger.tl", "");
   CASE("test/s4/not-path", "test/s4/not-path.tl", "OBLIGATION_TYPE 1:20");
   CASE("test/s4/contract", "test/s4/contract.tl", "");
@@ -372,7 +513,12 @@ int main(void) {
   CASE("test/s4/shadow", "test/s4/shadow.tl", "NAME_UNKNOWN 2:15");
   CASE("test/s4/order", "test/s4/order.tl", "");
   CASE("test/s4/switch-order", "test/s4/switch-order.tl", "NAME_UNKNOWN 1:25");
+  verify_totals("s4", 12, 38, 13, 3, 18);
   boundaries();
   puts("s3 gate: ok");
+  require(!fflush(stdout), "gate progress");
+  numeric_cases();
+  verify_totals("s5", 15, 150, 37, 6, 61);
+  puts("s5 gate: numeric, tensor and weight fixtures ok");
   return 0;
 }
