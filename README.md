@@ -1,10 +1,10 @@
 # tiller-lang
 
-tiller is a total, univalent, cubical language for Representation Engineering on GGUF models. The compiler refuses each program that could fail at run time. A program compiles to an augmented GGUF file, and a hash-based zero-knowledge proof can prove each execution.
+tiller is a language in development for Representation Engineering on GGUF models. Its design calls for a total, univalent, cubical kernel, an augmented GGUF target and hash-based zero-knowledge proofs of execution.
 
-Status: **S0 seed.** `langc` is a stub that TinyCC builds. It accepts only an empty program. The design is in [docs/DESIGN.md](docs/DESIGN.md) and the slice plan is in [docs/PLAN.md](docs/PLAN.md).
+**S1 supports parsing and formatting.** See [the syntax guide](docs/SYNTAX.md) for examples and [the plan](docs/PLAN.md) for the remaining work. Type checking starts in S2.
 
-## When to use tiller
+## Intended uses
 
 | Use tiller when | Use something else when |
 |-----------------|-------------------------|
@@ -19,19 +19,24 @@ Status: **S0 seed.** `langc` is a stub that TinyCC builds. It accepts only an em
 make check
 ```
 
-This builds `build/langc` with `tcc` and runs the S0 tests.
+This builds `build/langc` and the tests with TinyCC. The command-line gate uses POSIX processes.
 
 ```
 build/langc --version
-build/langc check --json FILE
+build/langc fmt test/s1/syntax.tl
+build/langc fmt --check test/s1/laws.tl
+build/langc check --json test/s1/laws.tl
 ```
+
+The last command reports two parsed definitions, zero typed definitions and zero discharged laws. It exits 1 with `NOT_YET_TYPED`. Empty and comment-only programs pass. Syntax errors include a location and a fix hint.
 
 ## Layout
 
 | Path | Contents |
 |------|----------|
-| `src/main.c` | `langc` (S0 stub) |
-| `test/s0/` | S0 tests and expected outputs |
+| `src/` | CLI, lexer, parser, AST and canonical formatter |
+| `test/` | Tiller fixtures, expected outputs and C test drivers |
+| `docs/SYNTAX.md` | Grammar, formatting rules and diagnostics |
 | `docs/USER-ASK.md` | The requirements, verbatim |
 | `docs/DESIGN.md` | The design and the open decisions |
 | `docs/PLAN.md` | The slices and their gates |

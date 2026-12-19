@@ -1,149 +1,138 @@
-/*
- * tiller-lang: langc, S0 stub.
- *
- * C99. TinyCC builds and gates it (make check).
- *
- * S0 accepts only an empty program (zero definitions). Each other program
- * gets the refusal NOT_YET at the position of its first byte that is not
- * white space. The parser lands in S1 (docs/PLAN.md).
- *
- * Exit codes: 0 accepted, 1 refused, 2 file fault or usage fault.
- */
+/* tiller-lang CLI. S1 parses and formats. No definitions are typed yet. */
+#include "front.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#define LANGC_VERSION "0.0.0-s0"
-#define SOURCE_CAP 1048576L
+#define LANGC_VERSION "0.1.0-s1"
 
-typedef enum { VERDICT_ACCEPT = 0, VERDICT_REFUSE = 1, VERDICT_FAULT = 2 } verdict;
+typedef enum { CHECK, JSON, FMT, FMT_CHECK } Mode;
+typedef enum { ACCEPT = 0, REFUSE = 1, FAULT = 2 } Verdict;
 
-typedef enum { SCAN_EMPTY, SCAN_CONTENT, SCAN_IO, SCAN_OVER_CAP } scan_kind;
+static void issue(Diagnostic *e, const char *code, const char *message, const char *hint) {
+  e->code = code;
+  e->message = message;
+  e->hint = hint;
+}
 
-typedef struct {
-  long line;
-  long col;
-} position;
-
-typedef struct {
-  scan_kind kind;
-  position first; /* first byte that is not white space; valid for SCAN_CONTENT */
-} source_scan;
-
-typedef enum { FORM_TEXT, FORM_JSON } output_form;
-
-static int is_space_byte(int c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
-
-static source_scan scan_source(const char *path) {
-  source_scan scan;
-  position here;
-  long size = 0;
-  int c = 0;
-  int seen = 0;
-  int read_fault = 0;
-  FILE *f = fopen(path, "rb");
-  scan.kind = SCAN_IO;
-  scan.first.line = 0;
-  scan.first.col = 0;
-  here.line = 1;
-  here.col = 1;
-  if (f == NULL) {
-    return scan;
+static char *load(const char *file, Program *p) {
+  int failed;
+  size_t length;
+  FILE *f = fopen(file, "rb");
+  char *source;
+  if (!f) {
+    issue(&p->error, "IO", "cannot read the source file", "check the path");
+    return NULL;
   }
-  while (size <= SOURCE_CAP && (c = fgetc(f)) != EOF) {
-    size++;
-    if (!seen && !is_space_byte(c)) {
-      seen = 1;
-      scan.first = here;
-    }
-    if (c == '\n') {
-      here.line++;
-      here.col = 1;
-    } else {
-      here.col++;
-    }
+  source = malloc(SOURCE_CAP + 1);
+  if (!source) {
+    fclose(f);
+    issue(&p->error, "OOM", "cannot allocate source buffer", "free memory and retry");
+    return NULL;
   }
-  read_fault = ferror(f);
-  fclose(f);
-  if (read_fault) {
-    scan.kind = SCAN_IO;
-  } else if (size > SOURCE_CAP) {
-    scan.kind = SCAN_OVER_CAP;
-  } else if (seen) {
-    scan.kind = SCAN_CONTENT;
+  length = fread(source, 1, SOURCE_CAP + 1, f);
+  failed = ferror(f);
+  if (fclose(f) || failed) {
+    issue(&p->error, "IO", "cannot read the source file", "check the path");
+  } else if (length > SOURCE_CAP) {
+    issue(&p->error, "IO_SIZE", "the source file is larger than 1 MiB",
+          "split the program into smaller files");
   } else {
-    scan.kind = SCAN_EMPTY;
+    parse(p, source, length);
+    return source;
   }
-  return scan;
+  free(source);
+  return NULL;
 }
 
-static const char *ZERO_COUNTS =
-    "\"counts\":{\"parsed\":0,\"typed\":0,\"laws_discharged\":0,\"tests_passed\":0,\"circuit_rows\":0}";
-
-static void json_accept(void) {
-  printf("{\"schema\":\"tiller-check-v1\",\"ok\":true,%s,\"diagnostics\":[]}\n", ZERO_COUNTS);
-}
-
-static void json_diagnostic(const char *code, position at, const char *message, const char *hint) {
-  printf("{\"schema\":\"tiller-check-v1\",\"ok\":false,%s,\"diagnostics\":[{\"code\":\"%s\",\"def\":null,"
-         "\"line\":%ld,\"col\":%ld,\"message\":\"%s\",\"hint\":\"%s\"}]}\n",
-         ZERO_COUNTS, code, at.line, at.col, message, hint);
-}
-
-static void text_diagnostic(const char *code, position at, const char *message, const char *hint) {
-  fprintf(stderr, "langc: %s %ld:%ld: %s (hint: %s)\n", code, at.line, at.col, message, hint);
-}
-
-static verdict report(output_form form, verdict v, const char *code, position at, const char *message,
-                      const char *hint) {
-  if (form == FORM_JSON) {
-    json_diagnostic(code, at, message, hint);
+static void json(const Program *p) {
+  const Diagnostic *e = &p->error;
+  printf("{\"schema\":\"tiller-check-v1\",\"ok\":%s,\"counts\":{\"parsed\":%zu,"
+         "\"typed\":0,\"laws_discharged\":0,\"tests_passed\":0,\"circuit_rows\":0},"
+         "\"diagnostics\":[", e->code ? "false" : "true", p->parsed);
+  if (e->code) {
+    size_t start = e->name.start.offset;
+    printf("{\"code\":\"%s\",\"def\":", e->code);
+    /* Only ASCII identifiers enter the JSON from the input. The remaining
+     * strings are fixed compiler messages, with no interpolated source. */
+    if (e->name.end > start)
+      printf("\"%.*s\"", (int)(e->name.end - start), p->source + start);
+    else
+      fputs("null", stdout);
+    printf(",\"line\":%u,\"col\":%u,\"message\":\"%s\",\"hint\":\"%s\"}",
+           e->at.line, e->at.col, e->message, e->hint);
   }
-  text_diagnostic(code, at, message, hint);
+  puts("]}");
+}
+
+static Verdict print_source(Program *p, Mode mode) {
+  size_t length, same = 0;
+  char *text = format(p, &length);
+  Verdict v = ACCEPT;
+  if (!text) return FAULT;
+  if (mode == FMT) {
+    if (fwrite(text, 1, length, stdout) != length) v = FAULT;
+  } else {
+    while (same < length && same < p->length && text[same] == p->source[same]) same++;
+    if (same != length || same != p->length) {
+      issue(&p->error, "FMT_DIFF", "source differs from canonical text", "run langc fmt FILE");
+      p->error.at = after_prefix(p->source, same);
+      v = REFUSE;
+    }
+  }
+  free(text);
   return v;
 }
 
-static verdict check_file(output_form form, const char *path) {
-  source_scan scan = scan_source(path);
-  position none;
-  none.line = 0;
-  none.col = 0;
-  switch (scan.kind) {
-    case SCAN_EMPTY:
-      if (form == FORM_JSON) {
-        json_accept();
-      } else {
-        printf("ok\n");
-      }
-      return VERDICT_ACCEPT;
-    case SCAN_CONTENT:
-      return report(form, VERDICT_REFUSE, "NOT_YET", scan.first, "the S0 langc accepts only an empty program",
-                    "the parser lands in S1; see docs/PLAN.md");
-    case SCAN_IO:
-      return report(form, VERDICT_FAULT, "IO", none, "cannot read the source file", "check the path");
-    case SCAN_OVER_CAP:
-      return report(form, VERDICT_FAULT, "IO_SIZE", none, "the source file is larger than 1 MiB",
-                    "split the program into smaller files");
+static Verdict finish(Verdict result) {
+  if (fflush(stdout) || ferror(stdout)) {
+    fputs("langc: IO 0:0: cannot write stdout (hint: check the output stream)\n", stderr);
+    return FAULT;
   }
-  return report(form, VERDICT_FAULT, "IO", none, "unknown scan result", "report this as a langc bug");
+  return result;
 }
 
-static verdict usage(void) {
-  fprintf(stderr,
-          "usage: langc --version\n"
-          "       langc check [--json] FILE\n");
-  return VERDICT_FAULT;
+static Verdict process(const char *file, Mode mode) {
+  Program p = {0};
+  char *source = load(file, &p);
+  Diagnostic *e = &p.error;
+  Verdict v = ACCEPT;
+  if (!source) v = FAULT;
+  else if (e->code) v = strcmp(e->code, "OOM") == 0 ? FAULT : REFUSE;
+  else if (mode == FMT || mode == FMT_CHECK) v = print_source(&p, mode);
+  else if (p.first) {
+    issue(e, "NOT_YET_TYPED", "definitions have been parsed but not type checked",
+          "use langc fmt to inspect the syntax until S2");
+    e->name = p.first->name;
+    e->at = p.first->at.start;
+    v = REFUSE;
+  }
+  if (mode == JSON) json(&p);
+  if (mode == CHECK && v == ACCEPT) puts("ok");
+  if (e->code) {
+    fprintf(stderr, "langc: %s %u:%u: %s (hint: %s)\n", e->code, e->at.line, e->at.col,
+            e->message, e->hint);
+  }
+  free_program(&p);
+  free(source);
+  return finish(v);
 }
 
 int main(int argc, char **argv) {
   if (argc == 2 && strcmp(argv[1], "--version") == 0) {
-    printf("tiller langc %s\n", LANGC_VERSION);
-    return VERDICT_ACCEPT;
+    puts("tiller langc " LANGC_VERSION);
+    return finish(ACCEPT);
   }
-  if (argc == 3 && strcmp(argv[1], "check") == 0) {
-    return check_file(FORM_TEXT, argv[2]);
-  }
-  if (argc == 4 && strcmp(argv[1], "check") == 0 && strcmp(argv[2], "--json") == 0) {
-    return check_file(FORM_JSON, argv[3]);
-  }
-  return usage();
+  if (argc == 3 && strcmp(argv[1], "check") == 0 && strcmp(argv[2], "--json") != 0)
+    return process(argv[2], CHECK);
+  if (argc == 4 && strcmp(argv[1], "check") == 0 && strcmp(argv[2], "--json") == 0)
+    return process(argv[3], JSON);
+  if (argc == 3 && strcmp(argv[1], "fmt") == 0 && strcmp(argv[2], "--check") != 0)
+    return process(argv[2], FMT);
+  if (argc == 4 && strcmp(argv[1], "fmt") == 0 && strcmp(argv[2], "--check") == 0)
+    return process(argv[3], FMT_CHECK);
+  fputs("usage: langc --version\n"
+        "       langc check [--json] FILE\n"
+        "       langc fmt [--check] FILE\n", stderr);
+  return FAULT;
 }

@@ -1,27 +1,30 @@
-# tiller-lang Makefile (S0). TinyCC builds and gates langc.
+# TinyCC builds langc and its command-line gate.
 TCC ?= tcc
 CFLAGS = -std=c99 -Wall -Werror
 BUILD = build
+SOURCES = $(wildcard src/*.c)
+HEADERS = $(wildcard src/*.h)
 
 .PHONY: all check clean
 
 all: $(BUILD)/langc
 
-$(BUILD)/langc: src/main.c
-	mkdir -p $(BUILD)
-	$(TCC) $(CFLAGS) -o $@ src/main.c
+$(BUILD):
+	mkdir -p $@
 
-# S0 gate: version, accept the empty program, refuse a later program with
-# NOT_YET at 2:3, fault on a missing file, and the text form.
-check: $(BUILD)/langc
+$(BUILD)/langc: $(SOURCES) $(HEADERS) | $(BUILD)
+	$(TCC) $(CFLAGS) -o $@ $(SOURCES)
+
+$(BUILD)/gate: test/gate.c Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(BUILD)"' -o $@ $<
+
+$(BUILD)/ast: test/ast.c src/lex.c src/parse.c $(HEADERS) | $(BUILD)
+	$(TCC) $(CFLAGS) -o $@ test/ast.c src/lex.c src/parse.c
+
+check: $(BUILD)/langc $(BUILD)/gate $(BUILD)/ast
 	$(BUILD)/langc --version
-	$(BUILD)/langc check --json test/s0/empty.tl > $(BUILD)/empty.out
-	cmp $(BUILD)/empty.out test/s0/empty.expected
-	$(BUILD)/langc check --json test/s0/later.tl > $(BUILD)/later.out 2> $(BUILD)/later.err; test $$? -eq 1
-	cmp $(BUILD)/later.out test/s0/later.expected
-	$(BUILD)/langc check --json test/s0/missing.tl > $(BUILD)/missing.out 2> $(BUILD)/missing.err; test $$? -eq 2
-	$(BUILD)/langc check test/s0/empty.tl
-	@echo "s0 gate: ok"
+	$(BUILD)/ast
+	$(BUILD)/gate
 
 clean:
 	rm -rf $(BUILD)

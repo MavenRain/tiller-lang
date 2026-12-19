@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":2,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"NOT_YET_TYPED","def":"tag_2","line":2,"col":3,"message":"definitions have been parsed but not type checked","hint":"use langc fmt to inspect the syntax until S2"}]}
