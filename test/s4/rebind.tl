@@ -1,0 +1,1 @@
+def separate : Flag := choice

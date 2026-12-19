@@ -1,0 +1,1 @@
+def family : Type := Snapshot

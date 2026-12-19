@@ -111,7 +111,12 @@ struct Expr {
   } as;
 };
 
+/* An ordinary declaration with a path result is a law. The other
+ * obligation kinds are explicit and require the same path judgment. */
+typedef enum { ORDINARY, TEST, CONTRACT, PROOF } Role;
+
 struct Definition {
+  Role role;
   Span at, name;
   int monoid;
   Row *rows; /* monoid declarations have no term or type */
@@ -128,7 +133,7 @@ typedef struct {
 
 typedef struct {
   const char *source;
-  size_t length, parsed, typed, laws;
+  size_t length, parsed, typed, laws, tests;
   Definition *first;
   struct Page *pages;
   Diagnostic error;
@@ -141,5 +146,12 @@ void check_program(Program *p);
 
 /* On success the caller owns the returned byte buffer. */
 char *format(Program *p, size_t *length);
+
+/* Share the formatter's grouping rules with store resolution. Only names
+ * in expression position are references. Labels have their own namespace. */
+typedef struct Scope Scope;
+struct Scope { Span name; unsigned level; const Scope *parent; };
+typedef void (*VisitName)(void *, Span, const Scope *, int);
+void syntax_marks(const Definition *d, unsigned char *omit, VisitName visit, void *data);
 
 #endif

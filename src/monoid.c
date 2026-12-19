@@ -87,7 +87,9 @@ Monoid *table_monoid(Kernel *k, Definition *d) {
     if (j != m->size) bad_table(k, d->name.start);
     i++;
   }
-  return validate(k, m, d->name.start);
+  /* The whole table is its interface. An unchanged checked table needs
+   * only bounded decoding, not another cubic associativity proof. */
+  return k->reuse_table ? m : validate(k, m, d->name.start);
 }
 
 /* Shortlex numbering: the empty word is 0 and snoc(w,a) is w*V+a+1.

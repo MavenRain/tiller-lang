@@ -61,7 +61,16 @@ struct Binding {
   Binding *next;
 };
 
+/* A store batch interns identical resolved signatures for the lifetime
+ * of this kernel. A link step needs an earlier parametric verdict. */
+typedef struct {
+  Value **signature;
+  int cached, reused, relink, simple, law;
+} CheckStep;
+
 struct Kernel {
+  CheckStep *steps, *record;
+  int reuse_table;
   Program *program;
   Definition *def;
   Binding **globals;

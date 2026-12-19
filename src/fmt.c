@@ -18,7 +18,13 @@ static Slot level(ExprKind k) {
   }
 }
 
-static void mark(const Expr *e, Slot need, unsigned char *omit) {
+typedef struct {
+  unsigned char *omit;
+  VisitName visit;
+  void *data;
+} Marks;
+
+static void mark(const Expr *e, Slot need, Marks *m, const Scope *env) {
   const Field *field;
   const Clause *clause;
   const Wall *wall;
@@ -27,58 +33,71 @@ static void mark(const Expr *e, Slot need, unsigned char *omit) {
     switch (e->kind) {
       case GROUP:
         if (level(e->as.group->kind) >= need) {
-          omit[e->at.start.offset] = 1;
-          omit[e->at.end - 1] = 1;
+          m->omit[e->at.start.offset] = 1;
+          m->omit[e->at.end - 1] = 1;
         }
         e = e->as.group;
         break;
       case APPLY:
         /* Flat application chains need no recursive call on the left. */
-        mark(e->as.binary.right, ATOM, omit);
+        mark(e->as.binary.right, ATOM, m, env);
         e = e->as.binary.left;
         need = APPLICATION;
         break;
       case ARROW:
-        mark(e->as.binary.left, DOMAIN, omit);
-        mark(e->as.binary.right, TERM, omit);
+        mark(e->as.binary.left, DOMAIN, m, env);
+        mark(e->as.binary.right, TERM, m, env);
         return;
-      case PI: case LAMBDA:
-        mark(e->as.lambda.type, TERM, omit);
-        mark(e->as.lambda.body, TERM, omit);
+      case PI: case LAMBDA: {
+        Scope local = {e->as.lambda.name, env ? env->level + 1 : 0, env};
+        if (m->visit) m->visit(m->data, local.name, &local, 1);
+        mark(e->as.lambda.type, TERM, m, env);
+        mark(e->as.lambda.body, TERM, m, &local);
         return;
+      }
       case PATH: case PATHP:
-        mark(e->as.path.type, ATOM, omit);
-        mark(e->as.path.from, ATOM, omit);
-        mark(e->as.path.to, ATOM, omit);
+        mark(e->as.path.type, ATOM, m, env);
+        mark(e->as.path.from, ATOM, m, env);
+        mark(e->as.path.to, ATOM, m, env);
         return;
       case TRANSPORT: case HCOMP:
-        mark(e->as.comp.type, ATOM, omit);
+        mark(e->as.comp.type, ATOM, m, env);
         for (wall = e->as.comp.walls; wall; wall = wall->next) {
           for (face = wall->face; face; face = face->next) {
-            mark(face->dim, ATOM, omit);
-            mark(face->end, ATOM, omit);
+            mark(face->dim, ATOM, m, env);
+            mark(face->end, ATOM, m, env);
           }
-          mark(wall->tube, TERM, omit);
+          mark(wall->tube, TERM, m, env);
         }
-        mark(e->as.comp.base, ATOM, omit);
+        mark(e->as.comp.base, ATOM, m, env);
         return;
       case QUOT:
         for (field = e->as.quot.fields; field; field = field->next)
-          if (field->type) mark(field->type, TERM, omit);
-        mark(e->as.quot.observer, APPLICATION, omit);
+          if (field->type) mark(field->type, TERM, m, env);
+        mark(e->as.quot.observer, APPLICATION, m, env);
         return;
       case MAKE: case MULTIPLY: case CONTEXT: case FOLD:
       case PACK: case OBSERVE: case UNFOLD:
-        mark(e->as.data.source, ATOM, omit);
-        if (e->as.data.target) mark(e->as.data.target, ATOM, omit);
+        mark(e->as.data.source, ATOM, m, env);
+        if (e->as.data.target) mark(e->as.data.target, ATOM, m, env);
         for (clause = e->as.data.cases; clause; clause = clause->next)
-          if (clause->body) mark(clause->body, TERM, omit);
+          if (clause->body) mark(clause->body, TERM, m, env);
         for (clause = e->as.data.steps; clause; clause = clause->next)
-          mark(clause->body, TERM, omit);
+          mark(clause->body, TERM, m, env);
         return;
-      case NAME: case REFL: case NUMBER: return;
+      case NAME:
+        if (m->visit) m->visit(m->data, e->at, env, 0);
+        return;
+      case REFL: case NUMBER: return;
     }
   }
+}
+
+void syntax_marks(const Definition *d, unsigned char *omit, VisitName visit, void *data) {
+  Marks m = {omit, visit, data};
+  if (d->monoid) return;
+  mark(d->type, TERM, &m, NULL);
+  mark(d->value, TERM, &m, NULL);
 }
 
 static char separator(Token prev, Token t) {
@@ -105,11 +124,7 @@ char *format(Program *p, size_t *length) {
     free(out);
     return NULL;
   }
-  for (d = p->first; d; d = d->next) {
-    if (d->monoid) continue;
-    mark(d->type, TERM, omit);
-    mark(d->value, TERM, omit);
-  }
+  for (d = p->first; d; d = d->next) syntax_marks(d, omit, NULL, NULL);
   for (;;) {
     size_t start, end;
     char sep;

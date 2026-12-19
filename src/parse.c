@@ -1,5 +1,6 @@
 #include "front.h"
 #include <stdlib.h>
+#include <string.h>
 
 /* Bump allocation keeps child pointers stable. A failed parse, including a
  * partially built definition, can be released without walking the tree. */
@@ -407,6 +408,15 @@ static Expr *term(Parser *s, unsigned depth) {
   return binary(s, ARROW, e, term(s, depth + 1));
 }
 
+static Role marker(Parser *s) {
+  const char *name = s->program->source + s->name.start.offset;
+  size_t n = s->name.end - s->name.start.offset;
+  if (n == 4 && !memcmp(name, "test", n)) return TEST;
+  if (n == 8 && !memcmp(name, "contract", n)) return CONTRACT;
+  if (n == 5 && !memcmp(name, "proof", n)) return PROOF;
+  return ORDINARY;
+}
+
 static Definition *definition(Parser *s) {
   Position start = s->tok.at.start;
   Item *i;
@@ -426,6 +436,11 @@ static Definition *definition(Parser *s) {
   if (!i) return NULL;
   d = &i->def;
   d->at.start = start;
+  /* A marker is contextual. "def test : ..." still declares test. */
+  if (!monoid && s->tok.kind == TOK_NAME && (d->role = marker(s)) != ORDINARY) {
+    s->name = s->tok.at;
+    advance(s);
+  }
   d->name = s->name;
   d->monoid = monoid;
   if (monoid) {

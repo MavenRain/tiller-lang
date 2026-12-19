@@ -1,0 +1,180 @@
+# Tiller store
+
+Tiller saves a checked codebase in one SQLite file. The default is
+`tiller.db` in the working directory. Use `--db PATH` before a store verb
+to select another file. Only `add` creates a database. No daemon is needed.
+The [vendored amalgamation](../vendor/README.md) builds under TinyCC.
+
+## Try a checked update
+
+Start in the repository with a fresh database and an unused export directory.
+
+```text
+build/langc --db build/demo.db add test/s4/ledger.tl
+build/langc --db build/demo.db query callers choice
+build/langc --db build/demo.db affected test/s4/same.tl
+build/langc --db build/demo.db update test/s4/same.tl
+build/langc --db build/demo.db update test/s4/fail.tl
+build/langc --db build/demo.db query history choice
+build/langc --db build/demo.db rename choice selected
+build/langc --db build/demo.db export build/view
+build/langc check --json build/view/tiller.tl
+```
+
+The first update changes how a flag is computed and preserves its value.
+The [fixture](../test/s4/ledger.tl) exercises a test over a two-field
+snapshot, a quantified contract, a proof in an actual family and a law
+whose type goes through an alias. All four run. The second update would
+make the flag nonneutral. It fails with `PATH_BOUNDARY` in `neutral`.
+History still contains just the initial identity and the successful update.
+The exported file uses `selected` throughout.
+
+A plain `check --json FILE` always checks the file on its own. A fragment
+such as [same.tl](../test/s4/same.tl) intentionally has a standalone
+`NAME_UNKNOWN` expectation. A store operation also sees saved definitions.
+
+## Commands
+
+| After `langc [--db PATH]` | Effect |
+| --- | --- |
+| `add FILE` | Resolve and check fresh names in order. Refuse a name collision. |
+| `update FILE` | Check replacements and additions together, retaining omitted definitions. |
+| `affected FILE` or `query affected FILE` | Perform the same checks using a read-only snapshot. Return proposed identities and counts. |
+| `rename OLD NEW` | Require a fresh identifier and change one row of `names`. |
+| `export DIR` | Create `DIR` if needed and write a complete canonical `tiller.tl` in dependency order. Refuse to overwrite an existing path. |
+| `query FORM ARG` | Return the result array for a read-only query. |
+
+A valid invocation emits one `tiller-store-v1` JSON line. Check `ok` and
+the exit status. Status 0 means success, 1 a refusal, and 2 a usage, file,
+resource or database fault. An invalid command shape prints usage on stderr.
+For a refusal, inspect the first element of `diagnostics`. It has `code`,
+`def.name`, `def.hash`, `line`, `col`, `message` and `hint`. An unavailable
+name or identity is null. A checking failure identifies the proposed
+definition. For a stored caller, line and column locate its declaration in
+the proposed export. For an input error, they refer to the original file.
+A fault without a source location uses zeroes.
+
+### Queries
+
+| Form and argument | Results |
+| --- | --- |
+| `name NAME` | Current binding with its hash, kind, type hash and rendered signature |
+| `hash HASH` | Canonical bytes and current names for a complete lowercase SHA3-256 identity, including an unnamed result for an old version |
+| `refs NAME` | Direct live dependencies, one result per binding |
+| `refs HASH` | Direct immutable edges for this version, with any current aliases of each target |
+| `callers NAME` | Direct live users of the binding |
+| `type NAME` | The declared signature with current names and its type hash |
+| `dependents NAME` | All transitive live callers, excluding the binding itself |
+| `find-by-signature TYPE` | Bindings with the resolved type hash of the given type expression or 64-digit type hash |
+| `history NAME` | The binding's revisions in increasing order, across renames |
+
+The two `refs` rows are the same query form. A live name takes precedence
+if its spelling also looks like a digest. This also applies to a type
+name in `find-by-signature`. Pass the entire type expression
+as one argument. Signature matching uses structural identity. Conversion
+during type checking can equate additional signatures, for example an
+alias and its unfolding.
+
+## What is hashed
+
+An immutable declaration is a byte string in the following format.
+
+1. Lex the parsed declaration and use the formatter's rules for dropping
+   redundant groups. Drop comments, trivia and the declaration's own name.
+   Keep `def` and any explicit role, or `monoid`. Keep all other syntax,
+   including order, finite labels, observer parameters and equations.
+2. Resolve occurrences in the original scopes. Replace a binder and
+   each use of it with `@` followed by the decimal number of enclosing
+   binders at its introduction, starting at zero. An annotation is in
+   the enclosing scope. Anonymous arrows introduce no name. Kernel
+   builtins keep their spelling. Labels are part of finite structure.
+3. Replace every global use with `#` and the target's 64 lowercase hex
+   digits. This includes types, named monoids, field annotations, clauses,
+   faces and tubes. A label with the same spelling is still a label.
+4. Join tokens with a single ASCII space, without a trailing space, LF or
+   NUL. Hash exactly those bytes using SHA3-256. The output encoding is
+   lowercase hexadecimal. A type hash uses just the resolved tokens between
+   the declaration colon and assignment, without the surrounding spaces.
+   A monoid's interface is its entire table declaration.
+
+For example, the canonical bytes for `Switch` in the example are
+`monoid := { 0 1 , 1 0 }`. Its digest is
+`75975d014cb6ca4ae78417b79f17188af5644c47c3bf109a8e59312d36568dad`.
+Renaming a definition or changing a bound variable leaves this encoding
+unchanged. Export chooses a fresh prefix for binder levels so even a
+rename to a former local spelling cannot capture a global use.
+
+## Stored rows and transactions
+
+The application ID is 0x544c5234 and the schema version is 1. A store is
+a local compiler artifact. Open stores from trusted producers. The hashes
+give content identities and do not authenticate a publisher. To check a
+text view independently, add it to a fresh database.
+
+| Table | Meaning |
+| --- | --- |
+| `defs(hash,kind,canon,type_hash)` | Immutable checked content, one row per distinct identity. `canon` is a BLOB. |
+| `names(name,hash,meta)` | A unique current name, current definition and permanent integer binding ID |
+| `refs(from,to)` | Distinct immutable direct edges between identities, including older versions |
+| `links(owner,position,target)` | Live bindings for each occurrence in token order, using binding IDs |
+| `typecache(hash,verdict)` | A checked declaration, with a stronger `parametric` verdict for bodies that admit direct relinking |
+| `obligations(hash,subject,kind,last)` | Successful test, law, contract or proof for each direct subject hash, or the obligation itself if closed. `last` gives the most recent successful revision. |
+| `history(revision,meta,hash)` | Versions of a binding in transaction order. A rename retains the binding and adds no version. |
+
+Two names can have identical content and different future edits. The hash
+DAG alone cannot distinguish which one a caller selected. The ordered
+links do so without putting names in canonical bytes. Changes to one
+binding therefore leave the other binding's callers alone. Rename uses
+the unique name index and one SQL update. Its work is independent of
+caller count. No graph load is needed for a rename.
+
+`add` and `update` acquire a SQLite write transaction before resolution.
+New definitions can refer to earlier declarations and existing bindings.
+A replacement can introduce an edge to a later stored binding as long
+as the resulting graph is acyclic. An iterative traversal rejects cycles
+and orders dependencies before their users. Changes to content or to
+the selected binding of a reference start the reverse closure. Recompute
+each affected hash in dependency order. A backward pass finds the saved
+dependencies needed to check that closure.
+
+The [kernel](KERNEL.md#checked-store-reuse) checks the resulting batch.
+Only after all checks pass does the command record definitions, links,
+cache verdicts, revisions and obligation results. SQLite commits these
+together. The first failure, including a write failure, rolls back the
+transaction. A command writes its JSON line after the commit. If that
+output fails, the status is 2 but the change stays in the store. Use a
+query to see the stored state. A dry run opens the file read-only and
+omits the writes.
+A no-op edit produces an empty affected set. Old versions remain
+addressable by hash. The store verifies the content and type hashes when
+loading the live graph and before returning canonical bytes for any version.
+A mismatch reports `STORE_FORMAT`.
+
+### Reading update counters
+
+The response includes `dry_run`, `definitions` with proposed identities and
+actions, and the following `counts`.
+
+| Field | Meaning |
+| --- | --- |
+| `affected` | Changed bindings plus their distinct live transitive callers |
+| `rechecked` | Affected declarations receiving full body checks, including proposals and obligations |
+| `relinked` | Affected bodies evaluated from a checked nondependent application with stable input types, including plain aliases |
+| `cache_hits` | Distinct dependencies and relinked bindings whose stored typing judgment supplied a signature or table check in this batch |
+| `restored` | Unaffected ancestor declarations evaluated to rebuild the required semantic environment |
+| `tests`, `laws`, `contracts`, `proofs` | Affected obligations checked, classified by role |
+
+`affected` equals `rechecked + relinked`. Cache hits can overlap both,
+since reuse of a signature is separate from checking a body. The example
+reports eight affected bindings, six rechecks, two relinks and nine hits.
+The type-changing [edit](../test/s4/type.tl) rechecks both `side` and
+`relay` even though the alias converts to the original type.
+
+The source file, materialized checking closure and complete text export
+each have a 1 MiB limit. Store scratch allocation is bounded at 192 MiB
+and SQLite values at 32 MiB. The kernel's per-definition fuel, depth and
+arena bounds still apply. No in-memory C addresses are persisted.
+
+The [C gate](../test/store.c) drives separate CLI processes, reads the
+database directly, counts writes with triggers, compares database bytes
+after dry runs and failures, and checks export, re-import and re-export.

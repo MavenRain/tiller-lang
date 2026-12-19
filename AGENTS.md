@@ -8,7 +8,7 @@ A total, univalent, cubical language for Representation Engineering on GGUF mode
 
 ## Status
 
-S3 checks the finite quotients in [the kernel guide](docs/KERNEL.md) and formats [the source grammar](docs/SYNTAX.md). Try `test/s3/boolean.tl` for a product, `test/s3/image.tl` for a nonsurjective observation and `test/s3/stream.tl` for finite tests. The S1 syntax files still use undefined names. The [plan](docs/PLAN.md) covers the store and remaining model and proof work.
+S4 stores checked Tiller definitions in a [portable SQLite database](docs/STORE.md). See [the kernel guide](docs/KERNEL.md), [source grammar](docs/SYNTAX.md) and [plan](docs/PLAN.md). Try [the store fixture](test/s4/ledger.tl) for a test, contract, dependent proof and ordinary law, or [the Boolean product](test/s3/boolean.tl) for finite data. The S1 syntax files still use undefined names. GGUF binding and execution remain ahead.
 
 ## Commands
 
@@ -19,6 +19,14 @@ S3 checks the finite quotients in [the kernel guide](docs/KERNEL.md) and formats
 | `build/langc fmt FILE` | Writes canonical syntax to stdout |
 | `build/langc fmt --check FILE` | Exits 1 with `FMT_DIFF` if valid source needs formatting |
 | `build/langc check --json FILE` | One `tiller-check-v1` JSON line: `ok`, `counts` (`parsed`, `typed`, `laws_discharged`, `tests_passed`, `circuit_rows`), `diagnostics` (`code`, `def`, `line`, `col`, `message`, `hint`) |
+| `build/langc [--db PATH] add FILE` | Resolve against the store and insert checked definitions |
+| `build/langc [--db PATH] affected FILE` | Check an update read-only and inspect its closure, proposed hashes and counters |
+| `build/langc [--db PATH] update FILE` | Commit all changes together after affected obligations pass |
+| `build/langc [--db PATH] query FORM ARG` | Look up names, hashes, references, callers, types, dependents, signatures or history |
+| `build/langc [--db PATH] rename OLD NEW` | Change one name row |
+| `build/langc [--db PATH] export DIR` | Write a fresh `tiller.tl` text view |
+
+The default file is `tiller.db`. Use a fresh database for experiments. Store commands return one `tiller-store-v1` line. Standalone checks never load it. Build with TinyCC and `unzip` for the [vendored source](vendor/README.md).
 
 Exit codes are 0 for success, 1 for a refusal and 2 for a file, resource or usage fault. Typing starts after parsing the file. Only checked definitions contribute to `typed`, and only their proofs with a path result contribute to `laws_discharged`.
 
@@ -31,6 +39,7 @@ Exit codes are 0 for success, 1 for a refusal and 2 for a file, resource or usag
 - The sole data former is `quot`. Define new data with cells or cocells. Check every generated monoid, reachable class, eliminator and bound. Keep the kernel's depth and fuel accounting on open terms and on specialization.
 - Each slice ends with `make check` green. Preserve the independent face and finite oracles in `test/face.c` and `test/finite.c`.
 - Put Tiller examples and expected JSON side by side. Register each case in `test/gate.c` with the canonical file or a syntax refusal. Keep the AST checks in `test/ast.c`.
+- Keep store regressions in `test/store.c`. Drive the CLI and reopen the database to check actual rows. Preserve alias identity, one-row rename, type-cache fallback, dry-run and rollback checks. Changes to canonical bytes or trusted judgments require a store compatibility decision.
 
 ## Funding
 

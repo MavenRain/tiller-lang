@@ -299,3 +299,39 @@ declaration contributes one checked declaration and no law. A path-valued
 type alias by itself, a path among the arguments or an unchecked proof
 contributes no law. See the [kernel](../test/s2) and [data](../test/s3)
 fixtures.
+
+## Checked store reuse
+
+A declaration with a path result can carry a test, contract or proof
+marker. Apply the same kernel judgment and inspect the evaluated result
+under all leading products, including through type aliases. A marked
+declaration with any other result fails at its annotation. A successful
+test also increments `tests_passed`. All four roles count once in
+`laws_discharged` for the standalone checker.
+
+The [store](STORE.md) keys each verdict by checked content and its
+interface by the exact resolved type. In particular, changing a value
+mentioned in a dependent type changes that type's hash. An accepted
+batch interns identical signatures in one semantic arena. On reopening
+the store, a cached name or product signature can be reconstructed from
+the environment without deriving its universe level again. More general
+signatures use ordinary evaluation on the first use. An unchanged monoid
+table still goes through bounded decoding. Its saved validation permits
+omitting the cubic associativity check.
+
+The checker records a stronger verdict when the entire body consists of
+references and applications of nondependent functions. In a reference,
+the type is the referenced declaration's type. In a nondependent
+application, the previous domain check and the result type depend only
+on the two input types. Induction on such a body permits evaluating its
+new value directly when its own declared type and every input type
+retain their exact hashes. This rule requires an unchanged body template
+and cached verdicts. A missing verdict forces checking.
+
+A dependent application can change its result type when its argument
+changes value. Paths also depend on their endpoints, and folds require
+the new algebra to respect the quotient. These cases need more than
+unchanged input signatures. The checker rechecks all affected obligations
+and all bodies outside the relinking rule. It evaluates required saved
+ancestors, including any finite constructions, to obtain the values used
+in conversion. Unrelated declarations stay out of the kernel batch.

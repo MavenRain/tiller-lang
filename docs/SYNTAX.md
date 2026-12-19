@@ -59,7 +59,8 @@ program     = { definition | monoid } EOF
 monoid      = "monoid" name ":=" "{" [ row { "," row } ] "}"
 row         = number { number }
 number      = digit { digit }
-definition  = "def" name ":" term ":=" term
+definition  = "def" [ role ] name ":" term ":=" term
+role        = "test" | "contract" | "proof"
 term        = "fun" "(" name ":" term ")" "=>" term
             | "(" name ":" term ")" "->" term
             | domain [ "->" term ]
@@ -85,6 +86,11 @@ clauses     = "{" [ clause { "," clause } ] "}"
 clause      = name "=>" term
 ```
 
+* The role is present only before a separate name. The marker words can
+  still be identifiers. See [ordinary names](../test/s4/roles.tl).
+  A marked declaration must end in a path after leading products.
+  An unmarked declaration with that result is a law.
+  See the [stored obligations](../test/s4/ledger.tl).
 * A declaration ends at the next `def`, `monoid` or EOF. Newlines have no grammatical
   role. Types and values use the same term grammar.
 * Application groups to the left. `f x y` means `(f x) y`. Arrows group to
@@ -178,7 +184,8 @@ count includes complete definitions preceding a syntax error. A file with
 only whitespace or comments succeeds. Typing starts after a complete
 parse. The `typed` count records the successfully checked prefix and
 `laws_discharged` counts its proofs of paths, including quantified proofs.
-`tests_passed` and `circuit_rows` remain zero in S3.
+`tests_passed` counts the checked tests among these proofs. `circuit_rows`
+remains zero. [Store commands](STORE.md) use a separate JSON response.
 
 Diagnostics use one-based lines and byte columns. A tab counts as one byte
 and CRLF as one line break. AST spans use zero-based byte offsets with an
@@ -196,6 +203,7 @@ otherwise. File errors without a source position use line and column zero.
 | 1 | `TYPE_LEVEL`, `TYPE_EXPECTED` | Invalid universe level or expected a type |
 | 1 | `TYPE_MISMATCH`, `TYPE_APPLY` | Wrong type or invalid application |
 | 1 | `TYPE_REFL`, `TYPE_FAMILY` | Missing path goal or invalid interval family |
+| 1 | `OBLIGATION_TYPE` | Marked test, contract or proof lacks a path result |
 | 1 | `PATH_BOUNDARY`, `PATH_FAMILY` | Wrong path endpoints or nonconstant family for reflexivity |
 | 1 | `KAN_TYPE` | Kan operation outside the universes |
 | 1 | `FACE_DIM`, `FACE_ENDPOINT` | Invalid dimension expression or endpoint in a face |

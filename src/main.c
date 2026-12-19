@@ -1,10 +1,10 @@
 /* tiller-lang CLI. Formatting needs only a successful parse. */
-#include "front.h"
+#include "store.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define LANGC_VERSION "0.3.0-s3"
+#define LANGC_VERSION "0.4.0-s4"
 
 typedef enum { CHECK, JSON, FMT, FMT_CHECK } Mode;
 typedef enum { ACCEPT = 0, REFUSE = 1, FAULT = 2 } Verdict;
@@ -15,7 +15,7 @@ static void issue(Diagnostic *e, const char *code, const char *message, const ch
   e->hint = hint;
 }
 
-static char *load(const char *file, Program *p) {
+char *load_source(const char *file, Program *p) {
   int failed;
   size_t length;
   FILE *f = fopen(file, "rb");
@@ -48,8 +48,8 @@ static char *load(const char *file, Program *p) {
 static void json(const Program *p) {
   const Diagnostic *e = &p->error;
   printf("{\"schema\":\"tiller-check-v1\",\"ok\":%s,\"counts\":{\"parsed\":%zu,"
-         "\"typed\":%zu,\"laws_discharged\":%zu,\"tests_passed\":0,\"circuit_rows\":0},"
-         "\"diagnostics\":[", e->code ? "false" : "true", p->parsed, p->typed, p->laws);
+         "\"typed\":%zu,\"laws_discharged\":%zu,\"tests_passed\":%zu,\"circuit_rows\":0},"
+         "\"diagnostics\":[", e->code ? "false" : "true", p->parsed, p->typed, p->laws, p->tests);
   if (e->code) {
     size_t start = e->name.start.offset;
     printf("{\"code\":\"%s\",\"def\":", e->code);
@@ -94,7 +94,7 @@ static Verdict finish(Verdict result) {
 
 static Verdict process(const char *file, Mode mode) {
   Program p = {0};
-  char *source = load(file, &p);
+  char *source = load_source(file, &p);
   Diagnostic *e = &p.error;
   Verdict v = ACCEPT;
   if (!source) v = FAULT;
@@ -128,8 +128,16 @@ int main(int argc, char **argv) {
     return process(argv[2], FMT);
   if (argc == 4 && strcmp(argv[1], "fmt") == 0 && strcmp(argv[2], "--check") == 0)
     return process(argv[3], FMT_CHECK);
+  {
+    int status = store_command(argc, argv);
+    if (status >= 0) return finish((Verdict)status);
+  }
   fputs("usage: langc --version\n"
         "       langc check [--json] FILE\n"
-        "       langc fmt [--check] FILE\n", stderr);
+        "       langc fmt [--check] FILE\n"
+        "       langc [--db PATH] add|update|affected FILE\n"
+        "       langc [--db PATH] rename OLD NEW\n"
+        "       langc [--db PATH] export DIR\n"
+        "       langc [--db PATH] query FORM ARG\n", stderr);
   return FAULT;
 }

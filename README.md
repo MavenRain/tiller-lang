@@ -2,7 +2,9 @@
 
 tiller is a language in development for Representation Engineering on GGUF models. Its design calls for a total, univalent, cubical kernel, an augmented GGUF target and hash-based zero-knowledge proofs of execution.
 
-**S3 checks finite data and discharges path laws.** Start with a [Boolean product](test/s3/boolean.tl), a [bounded history](test/s3/suffix.tl), a [table](test/s3/table.tl) or the [defined twisted interval](test/s3/tw2.tl). See the [kernel guide](docs/KERNEL.md) for the rules and the [plan](docs/PLAN.md) for the store, model and proof tooling.
+**S4 stores checked definitions and updates them in one transaction.** Try the [portable store walkthrough](docs/STORE.md) for a successful update and a rejected change that preserves the previous state.
+
+For finite data, start with a [Boolean product](test/s3/boolean.tl), a [bounded history](test/s3/suffix.tl), a [table](test/s3/table.tl) or the [defined twisted interval](test/s3/tw2.tl). See the [kernel guide](docs/KERNEL.md) for the rules and the [plan](docs/PLAN.md) for model and proof tooling.
 
 ## Intended uses
 
@@ -19,7 +21,7 @@ tiller is a language in development for Representation Engineering on GGUF model
 make check
 ```
 
-This builds `build/langc` and the tests with TinyCC. The command-line gate uses POSIX processes.
+This builds `build/langc` and the tests with TinyCC. `unzip` extracts the [vendored SQLite source](vendor/README.md) during the build. The command-line gate uses POSIX processes.
 
 ```
 build/langc --version
@@ -27,7 +29,11 @@ build/langc fmt test/s1/syntax.tl
 build/langc fmt --check test/s1/laws.tl
 build/langc check --json test/s2/transport.tl
 build/langc check --json test/s3/boolean.tl
+build/langc --db build/demo.db add test/s4/ledger.tl
+build/langc --db build/demo.db affected test/s4/same.tl
 ```
+
+Use a fresh database for the last two commands. The dry run checks the update without changing any rows.
 
 The transport file checks eight declarations and discharges six laws. The Boolean example checks thirteen declarations and discharges five laws. The original S1 files illustrate syntax. Checking them reports undefined `Frame` at 2:16 in `laws.tl` and undefined `Toggle` at 2:42 in `syntax.tl`.
 
@@ -35,9 +41,10 @@ The transport file checks eight declarations and discharges six laws. The Boolea
 
 | Path | Contents |
 |------|----------|
-| `src/` | CLI, lexer, parser, AST, formatter, type checker and evaluator |
+| `src/` | CLI, lexer, parser, AST, formatter, type checker, evaluator and store |
 | `test/` | Tiller fixtures, expected outputs and C test drivers |
 | `docs/SYNTAX.md` | Grammar, formatting rules and diagnostics |
+| `docs/STORE.md` | Commands, resolved identities, type reuse and rollback |
 | `docs/KERNEL.md` | Judgments, equality, finite faces, Kan operations and limits |
 | `docs/USER-ASK.md` | The requirements, verbatim |
 | `docs/DESIGN.md` | The design and the open decisions |

@@ -237,6 +237,8 @@ static Term application(Kernel *k, Binding *env, Expr *e) {
   Term fn = evaluate(k, env, e->as.binary.left, NULL);
   Expr *arg = e->as.binary.right;
   Value *x;
+  if (k->record && (fn.type->kind != PRODUCT || fn.type->as.bind.var))
+    k->record->simple = 0;
   if (fn.type->kind == PRODUCT) {
     x = evaluate(k, env, arg, fn.type->as.bind.domain).value;
     return (Term){instantiate(k, fn.type, x), apply(k, fn.value, x, NULL)};
@@ -379,6 +381,8 @@ Term evaluate(Kernel *k, Binding *env, Expr *e, Value *want) {
   Term t = {0};
   enter(k);
 term:
+  if (k->record && e->kind != NAME && e->kind != GROUP && e->kind != APPLY)
+    k->record->simple = 0;
   switch (e->kind) {
     case GROUP:
       /* Grouping carries a span, but introduces no extra judgment. */
@@ -407,12 +411,64 @@ term:
   return t;
 }
 
+/* A saved formation judgment is keyed by the resolved type bytes. In
+ * the name/product fragment, rebuild the semantic type directly without
+ * re-deriving universe levels or checking conversion. More general types
+ * use the ordinary evaluator on the first use of the signature. */
+static int simple_signature(Expr *e) {
+  while (e->kind == GROUP) e = e->as.group;
+  if (e->kind == ARROW)
+    return simple_signature(e->as.binary.left) && simple_signature(e->as.binary.right);
+  if (e->kind == PI)
+    return simple_signature(e->as.lambda.type) && simple_signature(e->as.lambda.body);
+  return e->kind == NAME;
+}
+
+static Value *restore_type(Kernel *k, Binding *env, Expr *e) {
+  Value *v;
+  enter(k);
+  while (e->kind == GROUP) e = e->as.group;
+  if (e->kind == NAME) v = resolve(k, env, e->at).value;
+  else if (e->kind == ARROW) {
+    Value *domain = restore_type(k, env, e->as.binary.left);
+    v = arrow(k, domain, restore_type(k, env, e->as.binary.right));
+  } else {
+    Value *domain = restore_type(k, env, e->as.lambda.type);
+    Value *x = fresh(k);
+    env = extend(k, env, e->as.lambda.name, (Term){domain, x});
+    v = bind_value(k, PRODUCT, domain, x, restore_type(k, env, e->as.lambda.body));
+  }
+  leave(k);
+  return v;
+}
+
+/* A name or a spine of nondependent applications can be linked using
+ * just the checked signatures of its leaves. This is value evaluation,
+ * with no type inference, conversion or instantiation of result types.
+ * Dependent applications, path elimination and data eliminators never
+ * get this verdict. Keep the ordinary fuel and depth limits. */
+static Value *link_value(Kernel *k, Expr *e) {
+  Value *v = NULL;
+  enter(k);
+  while (e->kind == GROUP) e = e->as.group;
+  if (e->kind == NAME) v = resolve(k, NULL, e->at).value;
+  else if (e->kind == APPLY) {
+    Value *fn = link_value(k, e->as.binary.left);
+    Value *arg = link_value(k, e->as.binary.right);
+    v = apply(k, fn, arg, NULL);
+  } else refuse(k, e->at.start, "STORE_CACHE", "invalid link verdict",
+                "rebuild the store from checked text");
+  leave(k);
+  return v;
+}
+
 static void declarations(Kernel *k) {
   Program *p = k->program;
   Definition *d;
   if (setjmp(k->stop)) return;
   for (d = p->first; d; d = d->next) {
     Binding **bucket;
+    CheckStep *step = k->steps ? k->steps + p->typed : NULL;
     Value *type, *result;
     Term t;
     k->def = d;
@@ -424,13 +480,31 @@ static void declarations(Kernel *k) {
              "give each definition a distinct name");
     if (d->monoid) {
       Value *m = node(k, MONOID);
+      k->reuse_table = step && step->cached;
       m->as.monoid = table_monoid(k, d);
+      if (step) step->reused = k->reuse_table;
+      k->reuse_table = 0;
       *bucket = extend(k, *bucket, d->name, (Term){NULL, m});
       p->typed++;
       continue;
     }
-    type = type_of(k, NULL, d->type).value;
-    t = evaluate(k, NULL, d->value, type);
+    if (step && *step->signature) {
+      type = *step->signature;
+      step->reused = step->cached;
+    } else {
+      if (step && step->cached && simple_signature(d->type)) {
+        type = restore_type(k, NULL, d->type);
+        step->reused = 1;
+      } else type = type_of(k, NULL, d->type).value;
+      if (step) *step->signature = type;
+    }
+    if (step) step->simple = 1;
+    if (step && step->relink) t = (Term){type, link_value(k, d->value)};
+    else {
+      k->record = step;
+      t = evaluate(k, NULL, d->value, type);
+      k->record = NULL;
+    }
     /* Inspect the generic result, never the name, proof spelling, or
      * paths occurring in arguments. Count at most once per definition. */
     result = type;
@@ -438,15 +512,20 @@ static void declarations(Kernel *k) {
       spend(k);
       result = result->as.bind.body;
     }
+    if (d->role != ORDINARY && result->kind != PATH_TYPE)
+      refuse(k, d->type->at.start, "OBLIGATION_TYPE", "obligation needs a path result",
+             "state a Path or PathP, optionally under products");
     *bucket = extend(k, *bucket, d->name, (Term){type, t.value});
     p->typed++;
+    if (step) step->law = result->kind == PATH_TYPE;
     if (result->kind == PATH_TYPE) p->laws++;
+    if (d->role == TEST) p->tests++;
   }
 }
 
 void check_definitions(Kernel *k, Program *p) {
   if (p->error.code || !p->first) return;
-  p->typed = p->laws = 0;
+  p->typed = p->laws = p->tests = 0;
   k->program = p;
   k->slots = 2 * p->parsed + 1;
   k->globals = calloc(k->slots, sizeof(*k->globals));
