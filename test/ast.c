@@ -51,6 +51,54 @@ static void binders(void) {
   free_program(&p);
 }
 
+static void finite_syntax(void) {
+  Program p;
+  Definition *d;
+  Expr *e;
+  Field *field;
+  Relation *rel;
+  Clause *c;
+  load(&p, "test/s3/layout.tl");
+  d = p.first;
+  check(!p.error.code && p.parsed == 9 && d && d->monoid && spells(d->name, "Join"),
+        "monoid declaration");
+  check(d->rows && d->rows->next && !d->rows->next->next &&
+        d->rows->entries->next && spells(d->rows->entries->next->at, "1"), "table rows");
+  d = d->next;
+  e = d->value;
+  check(e->kind == QUOT && spells(e->as.quot.observer->at, "(Join)"), "named observer");
+  field = e->as.quot.fields->next;
+  rel = e->as.quot.relations;
+  check(field && spells(field->at, "raise arity 1=>1") && spells(field->arity, "1") &&
+        field->images && spells(field->images->at, "1"), "generator arity and image");
+  check(rel && rel->left->next && !rel->left->next->next &&
+        spells(rel->left->next->label, "raise") && spells(rel->right->label, "raise"),
+        "history equation");
+  d = d->next;
+  check(d->value->kind == MAKE && spells(d->value->as.data.label, "low"), "constructor");
+  d = d->next->next;
+  e = d->value->as.quot.observer;
+  check(e->kind == APPLY && e->as.binary.right->kind == NUMBER, "depth");
+  d = d->next;
+  check(d->value->kind == PACK && d->value->as.data.cases->body->kind == GROUP, "record");
+  d = d->next;
+  check(d->value->kind == OBSERVE && !d->value->as.data.cases->body, "test path");
+  d = d->next;
+  c = d->value->as.data.cases;
+  check(d->value->kind == FOLD && c && c->next && !c->next->next &&
+        spells(c->next->label, "raise") && spells(c->next->body->at, "raise"), "fold clauses");
+  free_program(&p);
+  load(&p, "test/s3/query-tree.tl");
+  check(!p.error.code && p.parsed == 16, "query tree");
+  for (d = p.first; d && !spells(d->name, "view"); d = d->next) {}
+  check(d && d->value->kind == UNFOLD && d->value->as.data.steps &&
+        spells(d->value->as.data.steps->body->at, "transition"), "continuation");
+  e = d->next->value;
+  check(e->kind == OBSERVE && e->as.data.cases->next &&
+        !e->as.data.cases->next->next, "two tests");
+  free_program(&p);
+}
+
 int main(void) {
   Program p;
   Definition *d;
@@ -103,5 +151,6 @@ int main(void) {
         "path endpoints");
   free_program(&p);
   binders();
+  finite_syntax();
   return 0;
 }

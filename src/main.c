@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define LANGC_VERSION "0.2.0-s2"
+#define LANGC_VERSION "0.3.0-s3"
 
 typedef enum { CHECK, JSON, FMT, FMT_CHECK } Mode;
 typedef enum { ACCEPT = 0, REFUSE = 1, FAULT = 2 } Verdict;

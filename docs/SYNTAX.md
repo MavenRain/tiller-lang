@@ -11,27 +11,34 @@ def id : (A : Type) -> A -> A := fun (A : Type) => fun (x : A) => x
 def beta : (A : Type) -> (x : A) -> Path A (id A x) x := fun (A : Type) => fun (x : A) => refl
 ```
 
-This checks two definitions and discharges one law. The following
-preview of S3 data signatures is a formatting example.
+This checks two definitions and discharges one law. A checked data
+example uses a two-state monoid and a unary cell.
 
 ```tl
--- A data signature, a dual signature and an observation law
-def Parity : Type := quot (cell {even, odd}) by Toggle
-def View : Type := quot (cocell {past : Parity, future : Parity}) by Depth One
-def identity : View -> View := fun (v : View) => v
-def stable : Path View (identity sample) sample := refl
+monoid Join := {0 1, 1 1}
+def Flag : Type := quot (cell {low => 0, raise arity 1 => 1} where {raise raise = raise}) by Join
+def low : Flag := make Flag low
+def raise : Flag -> Flag := make Flag raise
+def Box : Type := quot (cocell {get : Flag}) by Depth 1
+def v : Box := pack Box {get => raise low}
+def get : Box -> Flag := observe Box {get}
+def back : Flag -> Flag := fold Flag Flag {low => low, raise => raise}
+def same : Path Flag (back (get v)) (raise low) := refl
 ```
 
-Here `View` is the domain of the path. The two endpoints are the application
-`identity sample` and the name `sample`. The names in this example are syntax
-only. S2 refuses the quotient before checking the remaining definitions.
+The label `raise` takes one recursive argument. The equation identifies
+two raises with one. The depth-one cocell `Box` answers a single query.
+See the [source](../test/s3/layout.tl) and [expected JSON](../test/s3/layout.expected).
 
 ## Tokens
 
 A name starts with an ASCII letter or underscore. The remaining bytes may
 also include ASCII digits. Case matters. The reserved words are `def`,
 `fun`, `Path`, `PathP`, `refl`, `transport`, `hcomp`, `quot`, `cell`, `cocell`
-and `by`. A keyword must be a whole name, so `Pathway` is an ordinary name.
+and `by`, plus `monoid`, `arity`, `where`, `make`, `multiply`, `context`,
+`fold`, `pack`, `observe` and `unfold`. A keyword must be a whole name,
+so `Pathway` is an ordinary name.
+Observer names `Tags`, `Cyclic`, `Sat`, `Last` and `Depth` are reserved.
 The checker reserves the names `I`, `i0`, `i1`, `meet`, `join`, `Type` and
 `Type` with a decimal suffix. Use `Type` for level zero and `Type1` through
 `Type255` for the higher levels. Leading zeroes are invalid.
@@ -48,24 +55,37 @@ Quoted text is literal. Brackets mark optional parts and braces mark
 repetition. A quoted brace is punctuation in the source.
 
 ```text
-program     = { definition } EOF
+program     = { definition | monoid } EOF
+monoid      = "monoid" name ":=" "{" [ row { "," row } ] "}"
+row         = number { number }
+number      = digit { digit }
 definition  = "def" name ":" term ":=" term
 term        = "fun" "(" name ":" term ")" "=>" term
             | "(" name ":" term ")" "->" term
             | domain [ "->" term ]
 domain      = application | "Path" atom atom atom | "PathP" atom atom atom
             | "transport" atom atom | "hcomp" atom system atom | quotient
+            | operation
 application = atom { atom }
-atom        = name | "refl" | "(" term ")"
+atom        = name | number | "refl" | "(" term ")"
 system      = "{" [ wall { "," wall } ] "}"
 wall        = test { "&" test } "=>" term
 test        = atom "=" atom
 quotient    = "quot" "(" signature ")" "by" application
 signature   = ( "cell" | "cocell" ) "{" [ field { "," field } ] "}"
-field       = name [ ":" term ]
+              [ "where" "{" equation { "," equation } "}" ]
+field       = name [ "arity" number ] [ ":" term ] [ "=>" row ]
+equation    = word "=" word
+word        = name [ number ] { name [ number ] }
+operation   = "make" atom name | "multiply" atom | "context" atom number number
+            | "fold" atom atom clauses | "pack" atom clauses
+            | "unfold" atom atom clauses clauses
+            | "observe" atom "{" [ name { "," name } ] "}"
+clauses     = "{" [ clause { "," clause } ] "}"
+clause      = name "=>" term
 ```
 
-* A definition ends at the next `def` or EOF. Newlines have no grammatical
+* A declaration ends at the next `def`, `monoid` or EOF. Newlines have no grammatical
   role. Types and values use the same term grammar.
 * Application groups to the left. `f x y` means `(f x) y`. Arrows group to
   the right and bind more loosely. `F a -> B -> C` means `(F a) -> (B -> C)`.
@@ -80,15 +100,64 @@ field       = name [ ":" term ]
   `hcomp A {i = i0 & j = i1 => u, k = i1 => v} a`. Each test has a
   dimension on the left and an endpoint on the right. Compound operands
   need parentheses, as in `(meet i j) = i0`. The empty system is `{}`.
-* Both signatures admit empty, bare and annotated fields. Keep fields in
-  source order, without a trailing comma. The observer includes its
-  arguments. In `quot (cell {tick}) by Sat N`, the observer is `Sat N`.
-  Use `(quot (cell {tick}) by Sat) N` to apply the quotient instead.
+* Operators are domains. Write `(make Q step) x` or give the constructor
+  a name before applying it. The observer in `quot (cell {tick}) by Sat N`
+  includes N. Write `(quot (cell {tick}) by Sat) N` to parse an application
+  of the quotient. These S1 syntax examples need concrete descriptions
+  to pass checking.
+* Numbers are decimal bounds and indices. Write 0 or omit leading zeroes.
+  A number in a value position is refused. An observer application is
+  checked against one of the forms below.
 
 The parser permits 128 nested groups, binder scopes, arrow codomains,
-tubes and field annotations along a branch. Flat applications, wall lists,
-field lists and sequences of definitions are iterative. The design sketches in
-[DESIGN.md](DESIGN.md) also discuss later features such as literals.
+tubes, field annotations and clause bodies along a branch. It processes
+flat applications, rows, field lists, equations and declarations
+iteratively.
+
+## Finite descriptions
+
+A signature has 1 to 32 distinct labels. Separate items by commas and
+omit the trailing comma. A cell has zero to four children, specified
+by `arity` (default zero), and an optional finite parameter after `:`.
+The optional `=>` list gives its image for each parameter in rank order,
+or one image for an unparameterized cell. Supply at least one nullary
+cell. The type of `make Q c` takes the parameter first, then one Q per
+child and returns Q.
+
+| Cell observer | Required images and bounds | Example |
+| --- | --- | --- |
+| Earlier `monoid` name | One image per letter. Rows are separated by commas and entries by spaces. Use a square table of order 1 to 32 with unit 0. | [Proper image](../test/s3/image.tl) |
+| `Tags` | Omit images. Use consecutive ranks in label and parameter order with addition modulo the number of letters. | [Bool](../test/s3/boolean.tl), [sum](../test/s3/sum.tl) |
+| `Cyclic n` | Explicit images in 0 through n-1. Require 1 <= n <= 32. | [Fin](../test/s3/finite.tl), [Z/n](../test/s3/modular.tl) |
+| `Sat n` | Explicit images in 0 through n. Addition saturates at n, with 0 <= n <= 31. | [Bounded count](../test/s3/saturating.tl) |
+| `Last n` | Omit images. Give a bare empty word and a unary cell with a finite alphabet parameter. All words of length at most n must fit in 32 states. | [Suffix](../test/s3/suffix.tl) |
+
+A cell equation compares words in the labels. Put the zero-based
+parameter rank after a parameterized label. A cocell equation identifies
+two individual labels with the same query and answer types.
+[Parameterized equations](../test/s3/parameter.tl) and
+[aliased observations](../test/s3/stream.tl) show both forms.
+
+A cocell uses `by Depth d`, with 1 <= d <= 8. Each test needs a finite
+answer type or a query of the form `Index -> Answer`. Omit `arity` and
+images. The independent tests, counting all index choices, must fit in
+32 queries and their transcripts in 256 classes. See the
+[cardinality rule](KERNEL.md#cocells-and-finite-tests).
+
+| Operation | Type or result |
+| --- | --- |
+| `multiply Q` | Binary multiplication on a closed cell image |
+| `context Q u v` | Unary action by a left and right monoid index preserving Q |
+| `fold Q B {c => f, ...}` | Q to B, with one checked algebra branch per cell |
+| `pack Q {c => a, ...}` | Depth-one Q with all fields supplied |
+| `unfold Q S {c => out, ...} {c => next, ...}` | A state of S to a behaviour of Q |
+| `observe Q {c, ...}` | A Q and required indices to the final answer type |
+
+The types Q, B and S above are finite quotients. Clauses must cover the
+signature exactly once. A test path can repeat a label. Use the
+[record](../test/s3/record.tl), [table](../test/s3/table.tl) and
+[query tree](../test/s3/query-tree.tl) examples for dependent and
+indexed uses.
 
 ## Canonical text
 
@@ -109,7 +178,7 @@ count includes complete definitions preceding a syntax error. A file with
 only whitespace or comments succeeds. Typing starts after a complete
 parse. The `typed` count records the successfully checked prefix and
 `laws_discharged` counts its proofs of paths, including quantified proofs.
-`tests_passed` and `circuit_rows` remain zero in S2.
+`tests_passed` and `circuit_rows` remain zero in S3.
 
 Diagnostics use one-based lines and byte columns. A tab counts as one byte
 and CRLF as one line break. AST spans use zero-based byte offsets with an
@@ -131,7 +200,13 @@ otherwise. File errors without a source position use line and column zero.
 | 1 | `KAN_TYPE` | Kan operation outside the universes |
 | 1 | `FACE_DIM`, `FACE_ENDPOINT` | Invalid dimension expression or endpoint in a face |
 | 1 | `COMP_BASE`, `COMP_OVERLAP` | Tube fails to match the base or another tube |
-| 1 | `QUOT_PENDING` | Quotient checking starts in S3 |
+| 1 | `STATIC_NUMBER`, `FINITE_BOUND` | Numeral in a term or a bound outside the finite fragment |
+| 1 | `FINITE_TYPE`, `COCELL_TYPE` | Expected a finite quotient or missing test answer type |
+| 1 | `MONOID_TABLE`, `MONOID_LAW` | Invalid table or failure of unit or associativity |
+| 1 | `SIGNATURE`, `OBSERVATION` | Invalid labels, arities, observer or generator images |
+| 1 | `QUOT_EQUATION`, `QUOT_OPERATION` | Invalid equation or operation on this carrier |
+| 1 | `FOLD_RESPECT` | Branches give unresolved or conflicting class results |
+| 1 | `COCELL_ANSWER`, `OBSERVE_DEPTH` | Inconsistent answers or transitions, or invalid test length |
 | 1 | `FMT_DIFF` | Valid source needs formatting |
 | 2 | `IO`, `IO_SIZE`, `OOM` | File, size or allocation fault |
 

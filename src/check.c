@@ -1,4 +1,4 @@
-#include "kernel.h"
+#include "finite.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -47,17 +47,28 @@ void leave(Kernel *k) {
   k->depth--;
 }
 
-void *allocate(Kernel *k) {
+/* All auxiliary arrays are bounded by one block. They share the lifetime
+ * and failure path of expressions, including on a longjmp. */
+void *storage(Kernel *k, size_t bytes) {
   struct Block *block = k->blocks;
-  spend(k);
-  if (!block || block->used == sizeof(block->cells) / sizeof(block->cells[0])) {
+  size_t count;
+  if (!bytes || bytes > sizeof(block->cells)) exhausted(k);
+  count = (bytes + sizeof(Cell) - 1) / sizeof(Cell);
+  if (count > k->fuel) exhausted(k);
+  k->fuel -= (unsigned)count;
+  if (!block || count > sizeof(block->cells) / sizeof(Cell) - block->used) {
     if (k->blocks_used >= BLOCK_LIMIT || !(block = calloc(1, sizeof(*block))))
       refuse(k, k->def->at.start, "OOM", "cannot allocate semantic values", "split the source file");
     block->prev = k->blocks;
     k->blocks = block;
     k->blocks_used++;
   }
-  return &block->cells[block->used++];
+  block->used += count;
+  return &block->cells[block->used - count];
+}
+
+void *allocate(Kernel *k) {
+  return storage(k, sizeof(Cell));
 }
 
 static size_t length(Span name) {
@@ -68,7 +79,7 @@ static const char *spelling(Kernel *k, Span name) {
   return k->program->source + name.start.offset;
 }
 
-static int same(Kernel *k, Span a, Span b) {
+int same(Kernel *k, Span a, Span b) {
   spend(k);
   return length(a) == length(b) && !memcmp(spelling(k, a), spelling(k, b), length(a));
 }
@@ -97,7 +108,7 @@ static Binding *extend(Kernel *k, Binding *outer, Span name, Term term) {
   return b;
 }
 
-static Value *arrow(Kernel *k, Value *a, Value *b) {
+Value *arrow(Kernel *k, Value *a, Value *b) {
   return bind_value(k, PRODUCT, a, NULL, b);
 }
 
@@ -134,12 +145,12 @@ static Term builtin(Kernel *k, Span name) {
 }
 
 static void bindable(Kernel *k, Span name) {
-  if (builtin(k, name).value)
+  if (builtin(k, name).value || observer_name(k, name))
     refuse(k, name.start, "NAME_RESERVED", "a kernel name cannot be rebound",
            "choose a different name");
 }
 
-static Term resolve(Kernel *k, Binding *env, Span name) {
+Term resolve(Kernel *k, Binding *env, Span name) {
   Binding *b = lookup(k, env, name);
   Term t;
   if (b) return b->term;
@@ -153,8 +164,6 @@ static Term resolve(Kernel *k, Binding *env, Span name) {
          "use a binder, builtin or earlier definition");
   return (Term){0};
 }
-
-static Term evaluate(Kernel *k, Binding *env, Expr *e, Value *want);
 
 static void mismatch(Kernel *k, Expr *e) {
   refuse(k, e->at.start, "TYPE_MISMATCH", "term does not have the expected type",
@@ -366,7 +375,7 @@ static Term kan(Kernel *k, Binding *env, Expr *e) {
 
 /* Bidirectional checking and evaluation share the local environment.
  * Only path introductions and lambdas need an expected type. */
-static Term evaluate(Kernel *k, Binding *env, Expr *e, Value *want) {
+Term evaluate(Kernel *k, Binding *env, Expr *e, Value *want) {
   Term t = {0};
   enter(k);
 term:
@@ -375,17 +384,23 @@ term:
       /* Grouping carries a span, but introduces no extra judgment. */
       e = e->as.group;
       goto term;
-    case NAME: t = resolve(k, env, e->at); break;
+    case NAME:
+      t = resolve(k, env, e->at);
+      if (!t.type) observation_error(k, e->at.start);
+      break;
     case ARROW: case PI: t = product(k, env, e); break;
     case LAMBDA: t = abstraction(k, env, e, want); break;
     case APPLY: t = application(k, env, e); break;
     case PATH: case PATHP: t = path(k, env, e); break;
     case REFL: t = reflexivity(k, e, want); break;
     case TRANSPORT: case HCOMP: t = kan(k, env, e); break;
-    case QUOT:
-      refuse(k, e->at.start, "QUOT_PENDING", "quotient checking starts in S3",
-             "use fmt to inspect the signature");
+    case NUMBER:
+      refuse(k, e->at.start, "STATIC_NUMBER", "a numeral is not a data value",
+             "use a quotient constructor or a static bound");
       break;
+    case QUOT: t = quotient(k, env, e); break;
+    case MAKE: case CONTEXT: case FOLD: case MULTIPLY:
+    case OBSERVE: case UNFOLD: case PACK: t = data_term(k, env, e); break;
   }
   if (want && !convert(k, t.type, want)) mismatch(k, e);
   leave(k);
@@ -407,6 +422,13 @@ static void declarations(Kernel *k) {
     if (lookup(k, *bucket, d->name))
       refuse(k, d->name.start, "NAME_DUPLICATE", "duplicate definition",
              "give each definition a distinct name");
+    if (d->monoid) {
+      Value *m = node(k, MONOID);
+      m->as.monoid = table_monoid(k, d);
+      *bucket = extend(k, *bucket, d->name, (Term){NULL, m});
+      p->typed++;
+      continue;
+    }
     type = type_of(k, NULL, d->type).value;
     t = evaluate(k, NULL, d->value, type);
     /* Inspect the generic result, never the name, proof spelling, or
@@ -422,20 +444,24 @@ static void declarations(Kernel *k) {
   }
 }
 
-void check_program(Program *p) {
-  Kernel k = {0};
+void check_definitions(Kernel *k, Program *p) {
   if (p->error.code || !p->first) return;
   p->typed = p->laws = 0;
-  k.program = p;
-  k.slots = 2 * p->parsed + 1;
-  k.globals = calloc(k.slots, sizeof(*k.globals));
-  if (!k.globals) {
+  k->program = p;
+  k->slots = 2 * p->parsed + 1;
+  k->globals = calloc(k->slots, sizeof(*k->globals));
+  if (!k->globals) {
     p->error.code = "OOM";
     p->error.message = "cannot allocate definition table";
     p->error.hint = "split the source file";
     return;
   }
-  declarations(&k);
+  declarations(k);
+}
+
+void check_program(Program *p) {
+  Kernel k = {0};
+  check_definitions(&k, p);
   free_kernel(&k);
 }
 

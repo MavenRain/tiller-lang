@@ -4,7 +4,7 @@ CFLAGS = -std=c99 -Wall -Werror
 BUILD = build
 SOURCES = $(wildcard src/*.c)
 HEADERS = $(wildcard src/*.h)
-KERNEL = src/check.c src/value.c src/face.c src/kan.c
+KERNEL = src/check.c src/value.c src/face.c src/kan.c src/monoid.c src/finite.c src/data.c
 
 .PHONY: all check clean
 
@@ -25,10 +25,14 @@ $(BUILD)/ast: test/ast.c src/lex.c src/parse.c $(HEADERS) | $(BUILD)
 $(BUILD)/face: test/face.c $(KERNEL) $(HEADERS) Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -o $@ test/face.c $(KERNEL)
 
-check: $(BUILD)/langc $(BUILD)/gate $(BUILD)/ast $(BUILD)/face
+$(BUILD)/finite: test/finite.c src/lex.c src/parse.c $(KERNEL) $(HEADERS) Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -o $@ test/finite.c src/lex.c src/parse.c $(KERNEL)
+
+check: $(BUILD)/langc $(BUILD)/gate $(BUILD)/ast $(BUILD)/face $(BUILD)/finite
 	$(BUILD)/langc --version
 	$(BUILD)/ast
 	$(BUILD)/face
+	$(BUILD)/finite
 	$(BUILD)/gate
 
 clean:

@@ -93,8 +93,8 @@ static void fixture(const char *file, const char *json, const char *formatted,
   output(OUT, "");
   run("fmt", NULL, ONCE, 0, OUT, "");
   same(OUT, ONCE);
-  if (!refused) {
-    run("check", "--json", ONCE, 0, OUT, "");
+  if (!refused || strcmp(file, formatted) == 0) {
+    run("check", "--json", ONCE, refused, OUT, diagnostic);
     same(OUT, json);
   }
 }
@@ -224,11 +224,115 @@ static void kernel(void) {
   CASE("test/s2/bad-face", NULL, "PARSE_EXPECT 1:34");
 }
 
+#define DATA(name, code) CASE("test/s3/" name, "test/s3/" name ".tl", code)
+
+static void finite_cases(void) {
+  DATA("boolean", "");
+  DATA("image", "");
+  DATA("branch", "");
+  DATA("base", "");
+  DATA("finite", "");
+  DATA("modular", "");
+  DATA("saturating", "");
+  DATA("suffix", "");
+  DATA("sum", "");
+  DATA("table", "");
+  DATA("stream", "");
+  DATA("record", "");
+  DATA("tw2", "");
+  CASE("test/s3/layout", "test/s3/layout.fmt", "");
+  DATA("ragged", "MONOID_TABLE 1:8");
+  DATA("range", "MONOID_TABLE 1:23");
+  DATA("unit", "MONOID_LAW 1:8");
+  DATA("associativity", "MONOID_LAW 1:8");
+  DATA("empty-monoid", "MONOID_TABLE 1:8");
+  DATA("template", "OBSERVATION 2:19");
+  DATA("missing", "NAME_UNKNOWN 1:38");
+  DATA("unknown-label", "QUOT_EQUATION 1:45");
+  DATA("equation", "QUOT_EQUATION 1:44");
+  DATA("mixed-observer", "OBSERVATION 1:38");
+  DATA("bad-images", "OBSERVATION 1:36");
+  DATA("missing-image", "OBSERVATION 1:31");
+  DATA("duplicate-label", "SIGNATURE 1:34");
+  DATA("empty-signature", "SIGNATURE 1:25");
+  DATA("no-base", "SIGNATURE 1:25");
+  DATA("arity", "FINITE_BOUND 1:42");
+  DATA("nondata", "FINITE_TYPE 1:39");
+  DATA("open-type", "FINITE_TYPE 1:64");
+  DATA("zero-size", "FINITE_BOUND 1:50");
+  DATA("oversize", "FINITE_BOUND 1:50");
+  DATA("sat-limit", "FINITE_BOUND 1:47");
+  DATA("overflow", "FINITE_BOUND 1:50");
+  DATA("raw-number", "STATIC_NUMBER 1:19");
+  DATA("suffix-limit", "FINITE_BOUND 4:63");
+  DATA("suffix-shape", "OBSERVATION 1:51");
+  DATA("open-image", "QUOT_OPERATION 5:27");
+  DATA("not-closed", "QUOT_OPERATION 2:32");
+  DATA("wrong-bool", "PATH_BOUNDARY 4:28");
+  DATA("wrong-side", "PATH_BOUNDARY 12:61");
+  DATA("wrong-index", "TYPE_MISMATCH 11:52");
+  DATA("wrong-branch", "TYPE_MISMATCH 13:22");
+  DATA("different-quot", "TYPE_MISMATCH 5:20");
+  DATA("incompatible", "TYPE_MISMATCH 8:21");
+  DATA("fold-kind", "QUOT_OPERATION 8:27");
+  DATA("fold-target", "FINITE_TYPE 4:37");
+  DATA("fold-missing", "QUOT_OPERATION 4:27");
+  DATA("fold-wrong", "TYPE_MISMATCH 4:59");
+  DATA("fold-alias", "FOLD_RESPECT 5:27");
+  DATA("fold-loop", "FOLD_RESPECT 8:27");
+  DATA("fold-open", "FOLD_RESPECT 4:53");
+  DATA("missing-answer", "COCELL_TYPE 1:33");
+  DATA("not-finite", "FINITE_TYPE 4:47");
+  DATA("dual-eq", "QUOT_EQUATION 8:60");
+  DATA("alias-conflict", "COCELL_ANSWER 5:36");
+  DATA("bad-unfold", "COCELL_ANSWER 10:86");
+  DATA("observe-depth", "OBSERVE_DEPTH 8:46");
+  DATA("wrong-label", "QUOT_OPERATION 8:41");
+  DATA("observe-kind", "QUOT_OPERATION 4:27");
+  DATA("bad-pack", "QUOT_OPERATION 8:40");
+  DATA("wrong-pack", "TYPE_MISMATCH 8:47");
+  DATA("test-count", "FINITE_BOUND 4:53");
+  DATA("test-overflow", "FINITE_BOUND 4:63");
+  DATA("table-bound", "FINITE_BOUND 8:88");
+  DATA("record-bound", "FINITE_BOUND 8:103");
+  DATA("arity-fuel", "CHECK_FUEL 1:1");
+  CASE("test/s3/malformed", NULL, "PARSE_EXPECT 2:23");
+  CASE("test/s3/no-arity", NULL, "PARSE_EXPECT 1:39");
+  CASE("test/s3/incomplete", NULL, "PARSE_EXPECT 2:35");
+  DATA("symbolic-index", "");
+  DATA("query-tree", "");
+  DATA("query-distinct", "PATH_BOUNDARY 11:64");
+  DATA("neutral-index", "PATH_BOUNDARY 11:128");
+  DATA("query-equality", "");
+  DATA("context-laws", "");
+  DATA("saturation-law", "");
+  DATA("false-cycle", "PATH_BOUNDARY 5:68");
+  DATA("extremes", "");
+  DATA("parameter", "");
+  DATA("bisimulation", "");
+  DATA("bisimulation-limit", "PATH_BOUNDARY 11:45");
+  DATA("parameter-index", "QUOT_EQUATION 4:63");
+  DATA("parameter-collapse", "FOLD_RESPECT 5:27");
+  DATA("fold-progress", "QUOT_OPERATION 5:27");
+  DATA("frontier", "");
+  CASE("test/s3/monoid-name", NULL, "PARSE_EXPECT 1:8");
+  CASE("test/s3/monoid-end", NULL, "PARSE_EXPECT 1:20");
+  DATA("table-eta", "");
+  DATA("table-loss", "PATH_BOUNDARY 8:70");
+  CASE("test/s3/declaration", NULL, "PARSE_EXPECT 1:1");
+  DATA("sum-bound", "FINITE_BOUND 2:68");
+  DATA("distinct-product", "TYPE_MISMATCH 4:86");
+  DATA("query-bound", "FINITE_BOUND 3:85");
+  DATA("depth-bound", "FINITE_BOUND 2:60");
+  DATA("empty-test", "OBSERVE_DEPTH 3:26");
+  DATA("deep", "");
+}
+
 int main(void) {
   CASE("test/s1/laws", "test/s1/laws.tl", "NAME_UNKNOWN 2:16");
   CASE("test/s0/empty", "test/s0/empty.tl", "");
   CASE("test/s0/later", "test/s0/later.fmt", "NAME_UNKNOWN 2:14");
-  CASE("test/s1/syntax", "test/s1/syntax.fmt", "QUOT_PENDING 2:19");
+  CASE("test/s1/syntax", "test/s1/syntax.fmt", "NAME_UNKNOWN 2:42");
   CASE("test/s1/comments", "test/s1/comments.fmt", "");
   CASE("test/s1/trivia", "test/s1/trivia.fmt", "NAME_UNKNOWN 3:4");
   CASE("test/s1/lex", NULL, "LEX_CHAR 2:21");
@@ -237,7 +341,8 @@ int main(void) {
   CASE("test/s1/field", NULL, "PARSE_EXPECT 1:40");
   CASE("test/s1/depth", NULL, "PARSE_DEPTH 10:1");
   kernel();
+  finite_cases();
   boundaries();
-  puts("s2 gate: ok");
+  puts("s3 gate: ok");
   return 0;
 }

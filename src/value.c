@@ -1,11 +1,11 @@
-#include "kernel.h"
+#include "finite.h"
 
 Value interval = {.kind = INTERVAL};
 Value zero = {.kind = ZERO};
 Value one = {.kind = ONE};
 Value sort = {.kind = SORT};
 
-static Value *node(Kernel *k, Kind kind) {
+Value *node(Kernel *k, Kind kind) {
   Value *v = allocate(k);
   v->kind = kind;
   v->stamp = k->stamp;
@@ -123,6 +123,8 @@ static Value *under(Kernel *k, Value *v, Assignment *env) {
       y = substitute(k, v->as.kan.base, env);
       if (v->kind == COERCION) return transport(k, x, y);
       return compose(k, x, restrict_system(k, v->as.kan.walls, env), y);
+    case SUSPENDED: return specialize_data(k, v, env);
+    case FINITE: case POINT: case MONOID:
     case ZERO: case ONE: case INTERVAL: case SORT: case UNIVERSE: return v;
   }
   return v;
@@ -163,6 +165,11 @@ static int equal(Kernel *k, Value *a, Value *b) {
   if (a->kind != b->kind) return 0;
   switch (a->kind) {
     case UNIVERSE: return a->as.level == b->as.level;
+    case FINITE: return same_quotient(k, a->as.finite, b->as.finite);
+    case POINT:
+      return a->as.point.index == b->as.point.index &&
+             convert(k, a->as.point.of->type, b->as.point.of->type);
+    case SUSPENDED: return same_data(k, a, b);
     case PRODUCT:
       if (!convert(k, a->as.bind.domain, b->as.bind.domain)) return 0;
       i = fresh(k);
@@ -191,6 +198,8 @@ int convert(Kernel *k, Value *a, Value *b) {
   if (a == b) return 1;
   enter(k);
   result = equal(k, a, b);
+  if (!result && (a->kind == SUSPENDED || b->kind == SUSPENDED))
+    result = finite_cases(k, a, b);
   leave(k);
   return result;
 }

@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"MONOID_LAW","def":"Bad","line":1,"col":8,"message":"multiplication is not a monoid","hint":"check associativity and the two unit laws for element 0"}]}

@@ -3,7 +3,18 @@
 
 /* Bump allocation keeps child pointers stable. A failed parse, including a
  * partially built definition, can be released without walking the tree. */
-typedef union { Expr expr; Definition def; Field field; Wall wall; Face face; } Item;
+typedef union {
+  Expr expr;
+  Definition def;
+  Field field;
+  Wall wall;
+  Face face;
+  Number number;
+  Row row;
+  Letter letter;
+  Relation relation;
+  Clause clause;
+} Item;
 
 struct Page {
   struct Page *prev;
@@ -94,7 +105,7 @@ static int room(Parser *s, unsigned depth) {
 static Expr *term(Parser *s, unsigned depth);
 
 static int starts_atom(TokenKind k) {
-  return k == TOK_NAME || k == TOK_REFL || k == TOK_LP;
+  return k == TOK_NAME || k == TOK_REFL || k == TOK_LP || k == TOK_NUMBER;
 }
 
 static Expr *atom(Parser *s, unsigned depth) {
@@ -114,7 +125,7 @@ static Expr *atom(Parser *s, unsigned depth) {
       return NULL;
   } else {
     advance(s);
-    e = node(s, t.kind == TOK_NAME ? NAME : REFL, t.at.start);
+    e = node(s, t.kind == TOK_NAME ? NAME : t.kind == TOK_NUMBER ? NUMBER : REFL, t.at.start);
     if (!e) return NULL;
   }
   e->at.end = s->end;
@@ -152,6 +163,106 @@ static Expr *path(Parser *s, unsigned depth) {
   return e;
 }
 
+static int number(Parser *s, Span *at) {
+  *at = s->tok.at;
+  return expect(s, TOK_NUMBER, "expected a number", "write a decimal bound or index");
+}
+
+static int numbers(Parser *s, Number **tail) {
+  do {
+    Item *i = item(s);
+    if (!i || !number(s, &i->number.at)) return 0;
+    *tail = &i->number;
+    tail = &i->number.next;
+  } while (s->tok.kind == TOK_NUMBER);
+  return 1;
+}
+
+static int table(Parser *s, Row **tail) {
+  if (!expect(s, TOK_LBRACE, "expected {", "enclose the multiplication table in braces"))
+    return 0;
+  if (accept(s, TOK_RBRACE)) return 1;
+  do {
+    Item *i;
+    if (s->tok.kind != TOK_NUMBER)
+      return unexpected(s, "expected a table row", "write one or more numeric entries per row");
+    i = item(s);
+    if (!i || !numbers(s, &i->row.entries)) return 0;
+    *tail = &i->row;
+    tail = &i->row.next;
+  } while (accept(s, TOK_COMMA));
+  return expect(s, TOK_RBRACE, "expected a comma or }", "separate rows with commas");
+}
+
+static int word(Parser *s, Letter **tail) {
+  do {
+    Item *i = item(s);
+    if (!i) return 0;
+    i->letter.label = s->tok.at;
+    if (!expect(s, TOK_NAME, "expected a label", "give both sides of the equation")) return 0;
+    if (s->tok.kind == TOK_NUMBER && !number(s, &i->letter.index)) return 0;
+    *tail = &i->letter;
+    tail = &i->letter.next;
+  } while (s->tok.kind == TOK_NAME);
+  return 1;
+}
+
+static int relations(Parser *s, Relation **tail) {
+  if (!accept(s, TOK_WHERE)) return 1;
+  if (!expect(s, TOK_LBRACE, "expected {", "enclose equations in braces")) return 0;
+  do {
+    Item *i = item(s);
+    if (!i || !word(s, &i->relation.left) ||
+        !expect(s, TOK_EQ, "expected =", "separate the two sides of an equation") ||
+        !word(s, &i->relation.right)) return 0;
+    *tail = &i->relation;
+    tail = &i->relation.next;
+  } while (accept(s, TOK_COMMA));
+  return expect(s, TOK_RBRACE, "expected a comma or }", "separate equations with commas");
+}
+
+static int clauses(Parser *s, unsigned depth, Clause **tail, int path_only) {
+  if (!expect(s, TOK_LBRACE, "expected {", "enclose the labels in braces")) return 0;
+  if (accept(s, TOK_RBRACE)) return 1;
+  do {
+    Item *i = item(s);
+    if (!i) return 0;
+    i->clause.label = s->tok.at;
+    if (!expect(s, TOK_NAME, "expected a label", "use a signature label")) return 0;
+    if (!path_only) {
+      if (!expect(s, TOK_BODY, "expected =>", "write label => term") || !room(s, depth)) return 0;
+      i->clause.body = term(s, depth + 1);
+      if (!i->clause.body) return 0;
+    }
+    *tail = &i->clause;
+    tail = &i->clause.next;
+  } while (accept(s, TOK_COMMA));
+  return expect(s, TOK_RBRACE, "expected a comma or }", "separate labels with commas");
+}
+
+static Expr *operation(Parser *s, unsigned depth, ExprKind kind) {
+  Expr *e = node(s, kind, s->tok.at.start);
+  if (!e) return NULL;
+  advance(s);
+  e->as.data.source = atom(s, depth);
+  if (!e->as.data.source) return NULL;
+  if (kind == MAKE) {
+    e->as.data.label = s->tok.at;
+    if (!expect(s, TOK_NAME, "expected a label", "write make Q label")) return NULL;
+  } else if (kind == CONTEXT) {
+    if (!number(s, &e->as.data.left) || !number(s, &e->as.data.right)) return NULL;
+  } else if (kind != MULTIPLY) {
+    if (kind == FOLD || kind == UNFOLD) {
+      e->as.data.target = atom(s, depth);
+      if (!e->as.data.target) return NULL;
+    }
+    if (!clauses(s, depth, &e->as.data.cases, kind == OBSERVE)) return NULL;
+    if (kind == UNFOLD && !clauses(s, depth, &e->as.data.steps, 0)) return NULL;
+  }
+  e->at.end = s->end;
+  return e;
+}
+
 static int fields(Parser *s, unsigned depth, Field **tail) {
   if (accept(s, TOK_RBRACE)) return 1;
   do {
@@ -164,13 +275,15 @@ static int fields(Parser *s, unsigned depth, Field **tail) {
     if (!i) return 0;
     f = &i->field;
     f->at = f->name = name;
+    if (accept(s, TOK_ARITY) && !number(s, &f->arity)) return 0;
     if (s->tok.kind == TOK_COLON) {
       if (!room(s, depth)) return 0;
       advance(s);
       f->type = term(s, depth + 1);
       if (!f->type) return 0;
-      f->at.end = s->end;
     }
+    if (accept(s, TOK_BODY) && !numbers(s, &f->images)) return 0;
+    f->at.end = s->end;
     *tail = f;
     tail = &f->next;
   } while (accept(s, TOK_COMMA));
@@ -183,11 +296,13 @@ static Expr *quotient(Parser *s, unsigned depth) {
   advance(s);
   if (!expect(s, TOK_LP, "expected (", "write quot (cell {...}) by M or quot (cocell {...}) by M"))
     return NULL;
+  e->as.quot.start = s->tok.at.start;
   e->as.quot.dual = accept(s, TOK_COCELL);
   if (!e->as.quot.dual && !expect(s, TOK_CELL, "expected cell or cocell", "choose a signature kind"))
     return NULL;
   if (!expect(s, TOK_LBRACE, "expected {", "enclose the signature fields in braces") ||
       !fields(s, depth, &e->as.quot.fields) ||
+      !relations(s, &e->as.quot.relations) ||
       !expect(s, TOK_RP, "expected )", "close the signature before by") ||
       !expect(s, TOK_BY, "expected by", "write by followed by the observer")) return NULL;
   e->as.quot.observer = application(s, depth);
@@ -275,6 +390,13 @@ static Expr *term(Parser *s, unsigned depth) {
   switch (s->tok.kind) {
     case TOK_FUN: return binder(s, depth, LAMBDA);
     case TOK_QUOT: e = quotient(s, depth); break;
+    case TOK_MAKE: e = operation(s, depth, MAKE); break;
+    case TOK_MULTIPLY: e = operation(s, depth, MULTIPLY); break;
+    case TOK_CONTEXT: e = operation(s, depth, CONTEXT); break;
+    case TOK_FOLD: e = operation(s, depth, FOLD); break;
+    case TOK_PACK: e = operation(s, depth, PACK); break;
+    case TOK_OBSERVE: e = operation(s, depth, OBSERVE); break;
+    case TOK_UNFOLD: e = operation(s, depth, UNFOLD); break;
     case TOK_PATH: case TOK_PATHP: e = path(s, depth); break;
     case TOK_TRANSPORT: case TOK_HCOMP: e = kan(s, depth); break;
     default: e = application(s, depth); break;
@@ -286,30 +408,38 @@ static Expr *term(Parser *s, unsigned depth) {
 }
 
 static Definition *definition(Parser *s) {
-  const char *hint = "write def name : type := term";
   Position start = s->tok.at.start;
   Item *i;
   Definition *d;
+  int monoid = accept(s, TOK_MONOID);
+  const char *hint = monoid ? "write monoid name := {rows}" : "write def name : type := term";
   s->name = (Span){0};
-  if (!expect(s, TOK_DEF, "expected def", hint)) return NULL;
+  if (!monoid && !expect(s, TOK_DEF, "expected def or monoid",
+                         "start the declaration with def or monoid")) return NULL;
   if (s->tok.kind != TOK_NAME) {
-    unexpected(s, "expected a definition name", hint);
+    unexpected(s, monoid ? "expected a monoid name" : "expected a definition name", hint);
     return NULL;
   }
   s->name = s->tok.at;
   advance(s);
-  if (!expect(s, TOK_COLON, "expected :", hint)) return NULL;
   i = item(s);
   if (!i) return NULL;
   d = &i->def;
   d->at.start = start;
   d->name = s->name;
-  d->type = term(s, 0);
-  if (!d->type || !expect(s, TOK_ASSIGN, "expected :=", hint)) return NULL;
-  d->value = term(s, 0);
-  if (!d->value) return NULL;
-  if (s->tok.kind != TOK_END && s->tok.kind != TOK_DEF) {
-    unexpected(s, "expected def or end of file", "start the next definition with def");
+  d->monoid = monoid;
+  if (monoid) {
+    if (!expect(s, TOK_ASSIGN, "expected :=", hint) || !table(s, &d->rows)) return NULL;
+  } else {
+    if (!expect(s, TOK_COLON, "expected :", hint)) return NULL;
+    d->type = term(s, 0);
+    if (!d->type || !expect(s, TOK_ASSIGN, "expected :=", hint)) return NULL;
+    d->value = term(s, 0);
+    if (!d->value) return NULL;
+  }
+  if (s->tok.kind != TOK_END && s->tok.kind != TOK_DEF && s->tok.kind != TOK_MONOID) {
+    unexpected(s, "expected def, monoid or end of file",
+               "start the next declaration with def or monoid");
     return NULL;
   }
   d->at.end = s->end;

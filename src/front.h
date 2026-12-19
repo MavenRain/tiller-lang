@@ -21,7 +21,9 @@ typedef enum {
   TOK_END, TOK_BAD, TOK_COMMENT, TOK_NAME, TOK_DEF, TOK_FUN, TOK_PATH,
   TOK_REFL, TOK_QUOT, TOK_CELL, TOK_COCELL, TOK_BY, TOK_LP, TOK_RP,
   TOK_LBRACE, TOK_RBRACE, TOK_COMMA, TOK_COLON, TOK_ASSIGN, TOK_BODY, TOK_ARROW,
-  TOK_PATHP, TOK_TRANSPORT, TOK_HCOMP, TOK_EQ, TOK_AND
+  TOK_PATHP, TOK_TRANSPORT, TOK_HCOMP, TOK_EQ, TOK_AND, TOK_NUMBER, TOK_MONOID,
+  TOK_ARITY, TOK_WHERE, TOK_MAKE, TOK_MULTIPLY, TOK_CONTEXT, TOK_FOLD,
+  TOK_PACK, TOK_OBSERVE, TOK_UNFOLD
 } TokenKind;
 
 typedef struct {
@@ -43,9 +45,25 @@ typedef struct Expr Expr;
 typedef struct Field Field;
 typedef struct Definition Definition;
 
+/* Numerals occur in finite descriptions. Keep their source spans until
+ * checking can impose the appropriate bound for each position. */
+typedef struct Number Number;
+typedef struct Row Row;
+typedef struct Letter Letter;
+typedef struct Relation Relation;
+typedef struct Clause Clause;
+
+struct Number { Span at; Number *next; };
+struct Row { Number *entries; Row *next; };
+struct Letter { Span label, index; Letter *next; };
+struct Relation { Letter *left, *right; Relation *next; };
+struct Clause { Span label; Expr *body; Clause *next; };
+
 struct Field {
   Span at, name;
   Expr *type; /* NULL for a bare field */
+  Span arity; /* empty by default */
+  Number *images;
   Field *next;
 };
 
@@ -65,7 +83,8 @@ struct Wall {
 
 typedef enum {
   NAME, REFL, GROUP, APPLY, ARROW, LAMBDA, PATH, QUOT,
-  PI, PATHP, TRANSPORT, HCOMP
+  PI, PATHP, TRANSPORT, HCOMP, NUMBER, MAKE, MULTIPLY, CONTEXT, FOLD,
+  PACK, OBSERVE, UNFOLD
 } ExprKind;
 
 struct Expr {
@@ -77,12 +96,25 @@ struct Expr {
     struct { Span name; Expr *type, *body; } lambda;
     struct { Expr *type, *from, *to; } path;
     struct { Expr *type, *base; Wall *walls; } comp;
-    struct { int dual; Field *fields; Expr *observer; } quot;
+    struct {
+      int dual;
+      Position start;
+      Field *fields;
+      Relation *relations;
+      Expr *observer;
+    } quot;
+    struct {
+      Expr *source, *target;
+      Span label, left, right;
+      Clause *cases, *steps;
+    } data;
   } as;
 };
 
 struct Definition {
   Span at, name;
+  int monoid;
+  Row *rows; /* monoid declarations have no term or type */
   Expr *type, *value;
   Definition *next;
 };

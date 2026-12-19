@@ -2,7 +2,7 @@
 
 tiller is a language in development for Representation Engineering on GGUF models. Its design calls for a total, univalent, cubical kernel, an augmented GGUF target and hash-based zero-knowledge proofs of execution.
 
-**S2 checks the kernel and discharges path laws.** Try a [dependent function](test/s2/pi.tl), a [transport](test/s2/transport.tl) or a [finite composition](test/s2/comp.tl). The [plan](docs/PLAN.md) covers quotient data in S3 and the later model and proof tooling.
+**S3 checks finite data and discharges path laws.** Start with a [Boolean product](test/s3/boolean.tl), a [bounded history](test/s3/suffix.tl), a [table](test/s3/table.tl) or the [defined twisted interval](test/s3/tw2.tl). See the [kernel guide](docs/KERNEL.md) for the rules and the [plan](docs/PLAN.md) for the store, model and proof tooling.
 
 ## Intended uses
 
@@ -26,9 +26,10 @@ build/langc --version
 build/langc fmt test/s1/syntax.tl
 build/langc fmt --check test/s1/laws.tl
 build/langc check --json test/s2/transport.tl
+build/langc check --json test/s3/boolean.tl
 ```
 
-The last command reports eight parsed and typed definitions and six discharged laws. The S1 files illustrate syntax. Checking `test/s1/laws.tl` still fails because `Frame` is undefined. The diagnostic points to line 2, column 16.
+The transport file checks eight declarations and discharges six laws. The Boolean example checks thirteen declarations and discharges five laws. The original S1 files illustrate syntax. Checking them reports undefined `Frame` at 2:16 in `laws.tl` and undefined `Toggle` at 2:42 in `syntax.tl`.
 
 ## Layout
 

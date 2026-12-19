@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"OBSERVATION","def":"Bad","line":1,"col":51,"message":"invalid observation","hint":"check the observer kind, bounds and each generator image"}]}

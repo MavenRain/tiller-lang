@@ -8,7 +8,7 @@ A total, univalent, cubical language for Representation Engineering on GGUF mode
 
 ## Status
 
-S2 checks the kernel in `docs/KERNEL.md` and formats the grammar in `docs/SYNTAX.md`. Use `test/s2/transport.tl` for a checked example. The S1 syntax fixtures intentionally use undefined names and future quotient syntax. See `docs/PLAN.md` for the remaining slices.
+S3 checks the finite quotients in [the kernel guide](docs/KERNEL.md) and formats [the source grammar](docs/SYNTAX.md). Try `test/s3/boolean.tl` for a product, `test/s3/image.tl` for a nonsurjective observation and `test/s3/stream.tl` for finite tests. The S1 syntax files still use undefined names. The [plan](docs/PLAN.md) covers the store and remaining model and proof work.
 
 ## Commands
 
@@ -27,7 +27,9 @@ Exit codes are 0 for success, 1 for a refusal and 2 for a file, resource or usag
 - C sources are C99 and must build with `tcc -Wall -Werror`.
 - Write the laws first, see the checker refuse them, then write the implementation.
 - In a `Path` or `PathP`, use the most precise domain type, not a raw primitive.
-- Each slice ends with `make check` green.
+- Use the actual family for `PathP`. Combine related observations with the same inputs and assumptions in one outer path over a precise compound type. Keep independent proofs separate.
+- The sole data former is `quot`. Define new data with cells or cocells. Check every generated monoid, reachable class, eliminator and bound. Keep the kernel's depth and fuel accounting on open terms and on specialization.
+- Each slice ends with `make check` green. Preserve the independent face and finite oracles in `test/face.c` and `test/finite.c`.
 - Put Tiller examples and expected JSON side by side. Register each case in `test/gate.c` with the canonical file or a syntax refusal. Keep the AST checks in `test/ast.c`.
 
 ## Funding

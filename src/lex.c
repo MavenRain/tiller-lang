@@ -38,7 +38,11 @@ static TokenKind word(const char *s, size_t len) {
   static const struct { const char *text; TokenKind kind; } words[] = {
     {"def", TOK_DEF}, {"fun", TOK_FUN}, {"Path", TOK_PATH}, {"refl", TOK_REFL},
     {"PathP", TOK_PATHP}, {"transport", TOK_TRANSPORT}, {"hcomp", TOK_HCOMP},
-    {"quot", TOK_QUOT}, {"cell", TOK_CELL}, {"cocell", TOK_COCELL}, {"by", TOK_BY}
+    {"quot", TOK_QUOT}, {"cell", TOK_CELL}, {"cocell", TOK_COCELL}, {"by", TOK_BY},
+    {"monoid", TOK_MONOID}, {"arity", TOK_ARITY}, {"where", TOK_WHERE},
+    {"make", TOK_MAKE}, {"multiply", TOK_MULTIPLY}, {"context", TOK_CONTEXT},
+    {"fold", TOK_FOLD}, {"pack", TOK_PACK}, {"observe", TOK_OBSERVE},
+    {"unfold", TOK_UNFOLD}
   };
   size_t i;
   for (i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
@@ -55,6 +59,10 @@ static TokenKind read_token(Lexer *in) {
   if (c < 0) return TOK_END;
   advance(in);
   next = peek(in);
+  if (c >= '0' && c <= '9') {
+    while (peek(in) >= '0' && peek(in) <= '9') advance(in);
+    return TOK_NUMBER;
+  }
   if (initial(c)) {
     while (initial(next) || (next >= '0' && next <= '9')) {
       advance(in);

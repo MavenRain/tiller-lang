@@ -1,1 +1,1 @@
-{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":9,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"QUOT_PENDING","def":"Parity","line":2,"col":19,"message":"quotient checking starts in S3","hint":"use fmt to inspect the signature"}]}
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":9,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"NAME_UNKNOWN","def":"Parity","line":2,"col":42,"message":"name is not in scope","hint":"use a binder, builtin or earlier definition"}]}

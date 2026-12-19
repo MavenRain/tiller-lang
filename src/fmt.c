@@ -10,7 +10,9 @@ typedef enum { TERM, DOMAIN, APPLICATION, ATOM } Slot;
 static Slot level(ExprKind k) {
   switch (k) {
     case LAMBDA: case ARROW: case PI: return TERM;
-    case PATH: case PATHP: case QUOT: case TRANSPORT: case HCOMP: return DOMAIN;
+    case PATH: case PATHP: case QUOT: case TRANSPORT: case HCOMP:
+    case MAKE: case MULTIPLY: case CONTEXT: case FOLD:
+    case PACK: case OBSERVE: case UNFOLD: return DOMAIN;
     case APPLY: return APPLICATION;
     default: return ATOM;
   }
@@ -18,6 +20,7 @@ static Slot level(ExprKind k) {
 
 static void mark(const Expr *e, Slot need, unsigned char *omit) {
   const Field *field;
+  const Clause *clause;
   const Wall *wall;
   const Face *face;
   for (;;) {
@@ -64,14 +67,23 @@ static void mark(const Expr *e, Slot need, unsigned char *omit) {
           if (field->type) mark(field->type, TERM, omit);
         mark(e->as.quot.observer, APPLICATION, omit);
         return;
-      case NAME: case REFL: return;
+      case MAKE: case MULTIPLY: case CONTEXT: case FOLD:
+      case PACK: case OBSERVE: case UNFOLD:
+        mark(e->as.data.source, ATOM, omit);
+        if (e->as.data.target) mark(e->as.data.target, ATOM, omit);
+        for (clause = e->as.data.cases; clause; clause = clause->next)
+          if (clause->body) mark(clause->body, TERM, omit);
+        for (clause = e->as.data.steps; clause; clause = clause->next)
+          mark(clause->body, TERM, omit);
+        return;
+      case NAME: case REFL: case NUMBER: return;
     }
   }
 }
 
 static char separator(Token prev, Token t) {
   if (prev.kind == TOK_END) return 0;
-  if (prev.kind == TOK_COMMENT || t.kind == TOK_DEF) return '\n';
+  if (prev.kind == TOK_COMMENT || t.kind == TOK_DEF || t.kind == TOK_MONOID) return '\n';
   if (t.kind == TOK_COMMENT) return t.at.start.line == prev.at.start.line ? ' ' : '\n';
   if (prev.kind == TOK_LP || prev.kind == TOK_LBRACE ||
       t.kind == TOK_RP || t.kind == TOK_RBRACE || t.kind == TOK_COMMA) return 0;
@@ -94,6 +106,7 @@ char *format(Program *p, size_t *length) {
     return NULL;
   }
   for (d = p->first; d; d = d->next) {
+    if (d->monoid) continue;
     mark(d->type, TERM, omit);
     mark(d->value, TERM, omit);
   }

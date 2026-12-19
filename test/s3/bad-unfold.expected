@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":10,"typed":9,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"COCELL_ANSWER","def":"bad","line":10,"col":86,"message":"inconsistent observation answers","hint":"give total finite answers and matching continuations for equal tests"}]}

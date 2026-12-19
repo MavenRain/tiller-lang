@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":0,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"PARSE_EXPECT","def":"Good","line":1,"col":20,"message":"expected def, monoid or end of file","hint":"start the next declaration with def or monoid"}]}

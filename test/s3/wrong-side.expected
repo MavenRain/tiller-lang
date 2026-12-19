@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":12,"typed":11,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"PATH_BOUNDARY","def":"lie","line":12,"col":61,"message":"path does not match its endpoints","hint":"check the values at i0 and i1"}]}

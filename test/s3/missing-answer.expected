@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"COCELL_TYPE","def":"Bad","line":1,"col":33,"message":"test needs a finite answer type","hint":"write label : Answer or label : Index -> Answer"}]}

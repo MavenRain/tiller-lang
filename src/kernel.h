@@ -12,11 +12,15 @@ typedef struct Assignment Assignment;
 typedef struct System System;
 typedef struct Binding Binding;
 typedef struct Kernel Kernel;
+typedef struct Monoid Monoid;
+typedef struct Quotient Quotient;
+typedef struct Operation Operation;
 
 typedef enum {
   SORT, UNIVERSE, INTERVAL, ZERO, ONE,
   VARIABLE, FUNCTION, PRODUCT, PATH_TYPE, NEUTRAL_APP,
-  MEET, JOIN, COERCION, COMPOSITION
+  MEET, JOIN, COERCION, COMPOSITION,
+  MONOID, FINITE, POINT, SUSPENDED
 } Kind;
 
 struct Value {
@@ -24,6 +28,10 @@ struct Value {
   unsigned stamp; /* newest variable that can occur in this value */
   union {
     unsigned level;
+    Monoid *monoid; /* compile-time declaration only */
+    Quotient *finite;
+    struct { Quotient *of; unsigned index; } point;
+    struct { Operation *op; Value **args; } suspended;
     struct { Value *domain, *var, *body; } bind;
     struct { Value *family, *start, *end; } path;
     struct { Value *fn, *arg, *path; } app;
@@ -70,11 +78,17 @@ void spend(Kernel *k);
 void enter(Kernel *k);
 void leave(Kernel *k);
 void *allocate(Kernel *k);
+void *storage(Kernel *k, size_t bytes);
+/* Start with a zeroed kernel. The caller owns the checked environment
+ * until free_kernel, including on refusal. */
+void check_definitions(Kernel *k, Program *p);
 void free_kernel(Kernel *k);
 
+Value *node(Kernel *k, Kind kind);
 Value *fresh(Kernel *k);
 Value *universe(Kernel *k, unsigned level);
 Value *bind_value(Kernel *k, Kind kind, Value *domain, Value *var, Value *body);
+Value *arrow(Kernel *k, Value *a, Value *b);
 Value *constant(Kernel *k, Value *body);
 Value *path_type(Kernel *k, Value *family, Value *start, Value *end);
 Value *lattice(Kernel *k, Kind kind, Value *left, Value *right);

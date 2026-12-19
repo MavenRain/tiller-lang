@@ -1,10 +1,10 @@
-# The S2 kernel
+# The Tiller kernel
 
-The kernel checks judgments in the source order of one file. It has no
-postulates, general recursion or quotient data. In particular `Prod`,
-`Frame` and `pair` in the S1 syntax fixture have no definitions. S2 laws
-can use a dependent function or a path as their domain. The data former,
-including derived products, belongs to S3.
+The kernel checks declarations in source order without postulates or
+general recursion. Pi, paths, dimensions and universes are judgments.
+Cell and cocell quotients provide finite data. For example the
+[Boolean fixture](../test/s3/boolean.tl) defines its own two-field
+product. The original S1 fixture still leaves `Frame` undefined.
 
 ## Contexts and universes
 
@@ -125,8 +125,155 @@ well-typed tube in the ambient context. Check all walls before reducing.
   endpoint walls.
 * Other partial compositions and transports along opaque families
   (including products with varying domain) can stay neutral. No rule
-  guesses a value from the endpoints. S2 does not implement Glue,
-  primitive twisted paths, truncation or full univalence.
+  guesses a value from the endpoints. Local truncation remains future work.
+
+## Finite data
+
+The only way to introduce a data type is `quot`. All its parameters,
+answers and query domains must normalize to known finite quotients.
+The signature may refer to earlier quotients, including aliases.
+The type itself inhabits `Type`. An unknown type variable has no
+enumeration. Neither a universe nor a function space supplies one.
+A cocell query `at : A -> B` uses the arrow to bind an index of type A.
+
+### Cell histories and contexts
+
+A table with n rows presents a monoid on 0 through n-1. Check its
+dimensions and every entry before checking that 0 is a two-sided unit
+and that all triples associate. A declaration adds a name to the
+checking environment. Its table is compile-time information.
+
+Each cell label c has a finite parameter A (or no parameter), an arity r
+and an image h(c,a) for every parameter class. Traverse children in order
+and append the parent letter. For children of images x1 through xr the
+constructor has image
+
+```text
+x1 * ... * xr * h(c,a)
+```
+
+This is the word homomorphism from postorder histories to M, including
+the empty product 0. Equations in the signature assert equality of
+words, independently of tree shape. A parameter index denotes a class
+in the enumeration of A. Check every equation in all contexts.
+
+In `Tw(M)` an arrow `(u,x,v)` goes from `x` to `u*x*v`. Identity legs
+are `(0,0)`. Following it with legs `(a,b)` gives `(a*u,v*b)`. Define
+`x ~ y` by equality of the two targets for every `u,v` in M, including
+elements outside the image. Equal images give equal targets by
+multiplication. The identity context distinguishes any two different
+images. Thus ranking by image implements exactly this relation.
+Replacing a child by an equivalent child preserves the constructor
+image, since the other children and the letter give a left and a right
+context.
+
+Start with no classes. First visit the empty tuple of each nullary
+label. Later rounds visit tuples of reachable children containing at
+least one class discovered in the preceding round. Visit labels in
+declaration order, parameters in class order and tuples with the first
+child varying fastest. Assign the next rank to each new image. Stop
+after a round adds nothing. By induction on height, every finite tree
+has a rank and each rank has a witness. Each combination of label,
+parameter and children is checked once. The [fold example](../test/s3/frontier.tl)
+has 32 parameter values and 32 possible child classes.
+The carrier has at most `|M|` elements. It need not contain the unit or
+be closed under multiplication.
+
+* `make Q c` takes the parameter, if present, then r children of Q
+  and returns Q. It computes by the product above.
+* `multiply Q` has type `Q -> Q -> Q` when the product stays in the
+  image on every pair. `context Q u v` has type `Q -> Q` when that
+  action preserves the image. Both conditions are checked before use.
+* `fold Q B {c => f, ...}` has type `Q -> B`. Each branch takes the
+  parameter followed by r results in B and returns B. The checker
+  replays the enumeration. Apply the branch to the parameter and the
+  previously computed child results. Require a concrete B class and
+  the same result for every way of reaching a given Q class, including
+  in the final round. This finite check proves descent even for
+  identifications absent from the written equations. An algebra with
+  unresolved outputs is outside this fragment. On a class the fold
+  looks up its verified result. On an open constructor it applies the
+  branch to the parameter and recursively folded children.
+
+The [proper image](../test/s3/image.tl) reaches 0 and 2 modulo four.
+The two legs 1 and 1 preserve it together. Using just one of them
+[would leave the carrier](../test/s3/open-image.tl).
+[Last 2](../test/s3/suffix.tl) separates prepending from appending.
+
+### Cocells and finite tests
+
+A cocell describes a behaviour. A scalar label contributes one test.
+An indexed label contributes one test per index class. Equations between
+labels require identical query and answer types and identify the entire
+test, including its continuation. The first label in a class supplies
+its position. A transcript at depth zero is empty. At depth d+1 each
+independent test t gives an answer in its finite quotient B(t) and a
+transcript at depth d. Consequently
+
+```text
+card(0)   = 1
+card(d+1) = product over t of (|B(t)| * card(d))
+```
+
+The checker tests this bound before expanding the tree. Rank transcripts
+in mixed radix, varying the first test fastest. Within a test, vary the
+answer before the continuation. Answer ranks are finite observations.
+Two behaviours agree precisely when all answers on all paths up to the
+specified depth agree. Continuing past that depth has no effect.
+
+* `pack Q {c => a, ...}` constructs a depth-one record. Each field is
+  an answer or a function from its index to an answer. Check the fields
+  against the signature and require convertible handlers for aliases.
+  A table is a single indexed field. Compare completed tables by their
+  finite graphs.
+* `unfold Q S {c => out, ...} {c => next, ...}` has type `S -> Q`
+  for a finite state type S. The handlers take the state, then any
+  query index, and return an answer and a new S respectively. Equal
+  labels require equal handlers. Evaluate all states and queries,
+  requiring concrete classes even for the final transition. Build
+  transcripts from depth zero upwards, using the previous table for
+  continuations. There is no unbounded unfolding.
+* `observe Q {c1, ..., ck}` takes a Q followed by each required index
+  in path order. Its result type is the answer of ck. Require
+  1 <= k <= depth. At each nonfinal step read the continuation for
+  that query. At the last step return the answer. Projection from an
+  open pack or unfold can use its checked handlers directly.
+
+Compare [one step](../test/s3/bisimulation.tl) with
+[two steps](../test/s3/bisimulation-limit.tl). The same machines agree
+at depth one and disagree at depth two. The [depth-eight example](../test/s3/deep.tl)
+checks both ends of a transcript at the 256-class limit.
+
+### Conversion and the twisted interval
+
+Compare finite descriptions structurally, including labels, parameter
+and answer types, arities, observation tables, generator images and
+identifications of tests. Proven history equations add no extra
+distinctions. Equal cardinalities alone never identify two types.
+
+A suspended operation keeps all operands, including handler closures.
+Substitution specializes them and retries the computation. Conversion
+first compares the operations and their arguments. If necessary it
+selects a rigid data operand of known finite type and compares both
+sides at every class. This includes a whole neutral application used
+as an index. When comparing a pack with a rigid table, the pack gives
+its type. Split the [whole table](../test/s3/table-eta.tl) even if it
+occurs only under an index binder. The split never enters a binder or
+enumerates a function, path or dimension. Every specialization uses the same fuel
+and recursion accounting as ordinary conversion. See the
+[dependent cyclic law](../test/s3/context-laws.tl) and
+[open table lookup](../test/s3/query-equality.tl).
+
+[Tw(2)](../test/s3/tw2.tl) uses the ordered category 0 <= 1. Its objects
+are the intervals [0,0], [0,1], [1,1]. Its maps are inclusions, giving
+three identities and one arrow from each end to the middle. Composition
+is totalized by a zero for noncomposable pairs and a global unit for
+the table. Only the zero and the five arrows occur in the quotient.
+The guest checks both unit laws and associativity. The independent
+[C oracle](../test/finite.c) derives the arrows from interval inclusion
+and checks every pair. This defined example leaves the kernel's
+Dedekind interval unchanged. Primitive swap, Glue and full univalence
+remain later work.
 
 ## Bounds and progress
 
@@ -137,9 +284,18 @@ definition and discards that attempt. The file arena has a separate
 allocation limit of 4096 blocks of 512 cells. Allocation failure is an
 `OOM` fault. The parser's byte and nesting limits still apply.
 
+S3 bounds a monoid and a signature at 32 elements and 32 labels
+respectively. Cell arity is at most four. Depth is 1 through 8, with
+at most 32 independent queries and 256 transcript classes. Zero is a
+valid saturation cap or suffix length. Cyclic order must be positive.
+Generated tables must meet the same size limit as explicit ones.
+A finite construction can still exhaust the per-declaration fuel.
+
 A syntax failure prevents typing the file. Otherwise the first failing
 definition leaves a checked prefix. Each completed definition counts
 once in `typed`. It counts once in `laws_discharged` if its evaluated
-declared type ends in a path after stripping leading products. A
-path-valued type alias by itself, a path among the arguments or an
-unchecked proof contributes no law. See [the fixtures](../test/s2).
+declared type ends in a path after stripping leading products. A monoid
+declaration contributes one checked declaration and no law. A path-valued
+type alias by itself, a path among the arguments or an unchecked proof
+contributes no law. See the [kernel](../test/s2) and [data](../test/s3)
+fixtures.

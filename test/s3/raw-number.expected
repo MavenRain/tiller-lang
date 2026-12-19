@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"STATIC_NUMBER","def":"bad","line":1,"col":19,"message":"a numeral is not a data value","hint":"use a quotient constructor or a static bound"}]}

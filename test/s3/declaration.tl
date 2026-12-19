@@ -1,0 +1,1 @@
+table Join := {0}
