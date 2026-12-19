@@ -9,8 +9,8 @@ typedef enum { TERM, DOMAIN, APPLICATION, ATOM } Slot;
 
 static Slot level(ExprKind k) {
   switch (k) {
-    case LAMBDA: case ARROW: return TERM;
-    case PATH: case QUOT: return DOMAIN;
+    case LAMBDA: case ARROW: case PI: return TERM;
+    case PATH: case PATHP: case QUOT: case TRANSPORT: case HCOMP: return DOMAIN;
     case APPLY: return APPLICATION;
     default: return ATOM;
   }
@@ -18,6 +18,8 @@ static Slot level(ExprKind k) {
 
 static void mark(const Expr *e, Slot need, unsigned char *omit) {
   const Field *field;
+  const Wall *wall;
+  const Face *face;
   for (;;) {
     switch (e->kind) {
       case GROUP:
@@ -37,14 +39,25 @@ static void mark(const Expr *e, Slot need, unsigned char *omit) {
         mark(e->as.binary.left, DOMAIN, omit);
         mark(e->as.binary.right, TERM, omit);
         return;
-      case LAMBDA:
+      case PI: case LAMBDA:
         mark(e->as.lambda.type, TERM, omit);
         mark(e->as.lambda.body, TERM, omit);
         return;
-      case PATH:
+      case PATH: case PATHP:
         mark(e->as.path.type, ATOM, omit);
         mark(e->as.path.from, ATOM, omit);
         mark(e->as.path.to, ATOM, omit);
+        return;
+      case TRANSPORT: case HCOMP:
+        mark(e->as.comp.type, ATOM, omit);
+        for (wall = e->as.comp.walls; wall; wall = wall->next) {
+          for (face = wall->face; face; face = face->next) {
+            mark(face->dim, ATOM, omit);
+            mark(face->end, ATOM, omit);
+          }
+          mark(wall->tube, TERM, omit);
+        }
+        mark(e->as.comp.base, ATOM, omit);
         return;
       case QUOT:
         for (field = e->as.quot.fields; field; field = field->next)

@@ -2,7 +2,7 @@
 
 tiller is a language in development for Representation Engineering on GGUF models. Its design calls for a total, univalent, cubical kernel, an augmented GGUF target and hash-based zero-knowledge proofs of execution.
 
-**S1 supports parsing and formatting.** See [the syntax guide](docs/SYNTAX.md) for examples and [the plan](docs/PLAN.md) for the remaining work. Type checking starts in S2.
+**S2 checks the kernel and discharges path laws.** Try a [dependent function](test/s2/pi.tl), a [transport](test/s2/transport.tl) or a [finite composition](test/s2/comp.tl). The [plan](docs/PLAN.md) covers quotient data in S3 and the later model and proof tooling.
 
 ## Intended uses
 
@@ -25,18 +25,19 @@ This builds `build/langc` and the tests with TinyCC. The command-line gate uses 
 build/langc --version
 build/langc fmt test/s1/syntax.tl
 build/langc fmt --check test/s1/laws.tl
-build/langc check --json test/s1/laws.tl
+build/langc check --json test/s2/transport.tl
 ```
 
-The last command reports two parsed definitions, zero typed definitions and zero discharged laws. It exits 1 with `NOT_YET_TYPED`. Empty and comment-only programs pass. Syntax errors include a location and a fix hint.
+The last command reports eight parsed and typed definitions and six discharged laws. The S1 files illustrate syntax. Checking `test/s1/laws.tl` still fails because `Frame` is undefined. The diagnostic points to line 2, column 16.
 
 ## Layout
 
 | Path | Contents |
 |------|----------|
-| `src/` | CLI, lexer, parser, AST and canonical formatter |
+| `src/` | CLI, lexer, parser, AST, formatter, type checker and evaluator |
 | `test/` | Tiller fixtures, expected outputs and C test drivers |
 | `docs/SYNTAX.md` | Grammar, formatting rules and diagnostics |
+| `docs/KERNEL.md` | Judgments, equality, finite faces, Kan operations and limits |
 | `docs/USER-ASK.md` | The requirements, verbatim |
 | `docs/DESIGN.md` | The design and the open decisions |
 | `docs/PLAN.md` | The slices and their gates |

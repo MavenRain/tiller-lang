@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"NAME_UNKNOWN","def":"shadow","line":1,"col":19,"message":"name is not in scope","hint":"use a binder, builtin or earlier definition"}]}

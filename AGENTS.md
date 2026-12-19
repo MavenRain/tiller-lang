@@ -8,7 +8,7 @@ A total, univalent, cubical language for Representation Engineering on GGUF mode
 
 ## Status
 
-S1 parses and formats the grammar in `docs/SYNTAX.md`. Empty and comment-only programs check. A well-formed program with definitions reports `NOT_YET_TYPED` at the first definition. See `docs/PLAN.md` for the remaining slices.
+S2 checks the kernel in `docs/KERNEL.md` and formats the grammar in `docs/SYNTAX.md`. Use `test/s2/transport.tl` for a checked example. The S1 syntax fixtures intentionally use undefined names and future quotient syntax. See `docs/PLAN.md` for the remaining slices.
 
 ## Commands
 
@@ -20,7 +20,7 @@ S1 parses and formats the grammar in `docs/SYNTAX.md`. Empty and comment-only pr
 | `build/langc fmt --check FILE` | Exits 1 with `FMT_DIFF` if valid source needs formatting |
 | `build/langc check --json FILE` | One `tiller-check-v1` JSON line: `ok`, `counts` (`parsed`, `typed`, `laws_discharged`, `tests_passed`, `circuit_rows`), `diagnostics` (`code`, `def`, `line`, `col`, `message`, `hint`) |
 
-Exit codes are 0 for success, 1 for a refusal and 2 for a file, resource or usage fault. S1 counts complete definitions in `parsed` and leaves the other counts at zero.
+Exit codes are 0 for success, 1 for a refusal and 2 for a file, resource or usage fault. Typing starts after parsing the file. Only checked definitions contribute to `typed`, and only their proofs with a path result contribute to `laws_discharged`.
 
 ## Rules for changes
 

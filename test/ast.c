@@ -18,18 +18,46 @@ static int spells(Span s, const char *want) {
          memcmp(source + s.start.offset, want, strlen(want)) == 0;
 }
 
+static void load(Program *p, const char *file) {
+  size_t n;
+  FILE *in = fopen(file, "rb");
+  check(in != NULL, "read fixture");
+  n = fread(source, 1, sizeof(source), in);
+  check(n < sizeof(source) && !ferror(in), "complete fixture");
+  fclose(in);
+  parse(p, source, n);
+}
+
+static void binders(void) {
+  Program p;
+  Expr *e;
+  Wall *w;
+  load(&p, "test/s2/binders.tl");
+  check(!p.error.code && p.parsed == 1 && p.first, "dependent program");
+  e = p.first->type;
+  check(e->kind == PI && spells(e->as.lambda.name, "X"), "outer Pi");
+  e = e->as.lambda.body;
+  check(e->kind == PI && e->as.lambda.type->kind == ARROW &&
+        e->as.lambda.body->kind == PI, "dependent binder scope");
+  e = e->as.lambda.body->as.lambda.body;
+  check(e->kind == PATHP && e->as.path.type->kind == GROUP &&
+        e->as.path.type->as.group->kind == LAMBDA, "path family");
+  e = p.first->value;
+  while (e->kind == LAMBDA) e = e->as.lambda.body;
+  check(e->kind == HCOMP && spells(e->as.comp.base->at, "(u j)"), "composition cap");
+  w = e->as.comp.walls;
+  check(w && !w->next && w->tube->kind == LAMBDA && w->face && !w->face->next &&
+        spells(w->face->dim->at, "(i)") && spells(w->face->end->at, "i1"), "face and tube");
+  free_program(&p);
+}
+
 int main(void) {
   Program p;
   Definition *d;
   Field *f;
   Expr *e;
   size_t n;
-  FILE *in = fopen("test/s1/syntax.tl", "rb");
-  check(in != NULL, "read fixture");
-  n = fread(source, 1, sizeof(source), in);
-  check(n < sizeof(source) && !ferror(in), "complete fixture");
-  fclose(in);
-  parse(&p, source, n);
+  load(&p, "test/s1/syntax.tl");
   check(!p.error.code && p.parsed == 9, "complete program");
   n = 0;
   for (d = p.first; d; d = d->next) {
@@ -74,5 +102,6 @@ int main(void) {
         e->as.path.from->kind == REFL && e->as.path.to->kind == REFL && d->value->kind == REFL,
         "path endpoints");
   free_program(&p);
+  binders();
   return 0;
 }

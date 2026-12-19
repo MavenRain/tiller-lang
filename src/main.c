@@ -1,10 +1,10 @@
-/* tiller-lang CLI. S1 parses and formats. No definitions are typed yet. */
+/* tiller-lang CLI. Formatting needs only a successful parse. */
 #include "front.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define LANGC_VERSION "0.1.0-s1"
+#define LANGC_VERSION "0.2.0-s2"
 
 typedef enum { CHECK, JSON, FMT, FMT_CHECK } Mode;
 typedef enum { ACCEPT = 0, REFUSE = 1, FAULT = 2 } Verdict;
@@ -48,8 +48,8 @@ static char *load(const char *file, Program *p) {
 static void json(const Program *p) {
   const Diagnostic *e = &p->error;
   printf("{\"schema\":\"tiller-check-v1\",\"ok\":%s,\"counts\":{\"parsed\":%zu,"
-         "\"typed\":0,\"laws_discharged\":0,\"tests_passed\":0,\"circuit_rows\":0},"
-         "\"diagnostics\":[", e->code ? "false" : "true", p->parsed);
+         "\"typed\":%zu,\"laws_discharged\":%zu,\"tests_passed\":0,\"circuit_rows\":0},"
+         "\"diagnostics\":[", e->code ? "false" : "true", p->parsed, p->typed, p->laws);
   if (e->code) {
     size_t start = e->name.start.offset;
     printf("{\"code\":\"%s\",\"def\":", e->code);
@@ -100,12 +100,9 @@ static Verdict process(const char *file, Mode mode) {
   if (!source) v = FAULT;
   else if (e->code) v = strcmp(e->code, "OOM") == 0 ? FAULT : REFUSE;
   else if (mode == FMT || mode == FMT_CHECK) v = print_source(&p, mode);
-  else if (p.first) {
-    issue(e, "NOT_YET_TYPED", "definitions have been parsed but not type checked",
-          "use langc fmt to inspect the syntax until S2");
-    e->name = p.first->name;
-    e->at = p.first->at.start;
-    v = REFUSE;
+  else {
+    check_program(&p);
+    if (e->code) v = !strcmp(e->code, "OOM") ? FAULT : REFUSE;
   }
   if (mode == JSON) json(&p);
   if (mode == CHECK && v == ACCEPT) puts("ok");

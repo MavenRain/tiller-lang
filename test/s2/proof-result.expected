@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":6,"typed":5,"laws_discharged":2,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"TYPE_MISMATCH","def":"unfinished","line":8,"col":34,"message":"term does not have the expected type","hint":"check the annotation, arguments and universe levels"}]}

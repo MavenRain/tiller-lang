@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"TYPE_REFL","def":"bad","line":1,"col":16,"message":"refl needs a path type","hint":"give refl an expected Path or constant PathP"}]}

@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"FACE_DIM","def":"bad","line":2,"col":10,"message":"expected a lattice expression in dimension variables","hint":"form a face from dimensions, endpoints, meet and join"}]}

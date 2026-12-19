@@ -20,7 +20,8 @@ typedef struct {
 typedef enum {
   TOK_END, TOK_BAD, TOK_COMMENT, TOK_NAME, TOK_DEF, TOK_FUN, TOK_PATH,
   TOK_REFL, TOK_QUOT, TOK_CELL, TOK_COCELL, TOK_BY, TOK_LP, TOK_RP,
-  TOK_LBRACE, TOK_RBRACE, TOK_COMMA, TOK_COLON, TOK_ASSIGN, TOK_BODY, TOK_ARROW
+  TOK_LBRACE, TOK_RBRACE, TOK_COMMA, TOK_COLON, TOK_ASSIGN, TOK_BODY, TOK_ARROW,
+  TOK_PATHP, TOK_TRANSPORT, TOK_HCOMP, TOK_EQ, TOK_AND
 } TokenKind;
 
 typedef struct {
@@ -48,7 +49,24 @@ struct Field {
   Field *next;
 };
 
-typedef enum { NAME, REFL, GROUP, APPLY, ARROW, LAMBDA, PATH, QUOT } ExprKind;
+typedef struct Face Face;
+typedef struct Wall Wall;
+
+struct Face {
+  Expr *dim, *end;
+  Face *next; /* conjunction */
+};
+
+struct Wall {
+  Face *face;
+  Expr *tube;
+  Wall *next; /* union */
+};
+
+typedef enum {
+  NAME, REFL, GROUP, APPLY, ARROW, LAMBDA, PATH, QUOT,
+  PI, PATHP, TRANSPORT, HCOMP
+} ExprKind;
 
 struct Expr {
   ExprKind kind;
@@ -58,6 +76,7 @@ struct Expr {
     struct { Expr *left, *right; } binary;
     struct { Span name; Expr *type, *body; } lambda;
     struct { Expr *type, *from, *to; } path;
+    struct { Expr *type, *base; Wall *walls; } comp;
     struct { int dual; Field *fields; Expr *observer; } quot;
   } as;
 };
@@ -77,7 +96,7 @@ typedef struct {
 
 typedef struct {
   const char *source;
-  size_t length, parsed;
+  size_t length, parsed, typed, laws;
   Definition *first;
   struct Page *pages;
   Diagnostic error;
@@ -86,6 +105,7 @@ typedef struct {
 /* Always call free_program, even for a partial parse. */
 void parse(Program *p, const char *source, size_t length);
 void free_program(Program *p);
+void check_program(Program *p);
 
 /* On success the caller owns the returned byte buffer. */
 char *format(Program *p, size_t *length);

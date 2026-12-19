@@ -3,7 +3,7 @@
 
 /* Bump allocation keeps child pointers stable. A failed parse, including a
  * partially built definition, can be released without walking the tree. */
-typedef union { Expr expr; Definition def; Field field; } Item;
+typedef union { Expr expr; Definition def; Field field; Wall wall; Face face; } Item;
 
 struct Page {
   struct Page *prev;
@@ -139,7 +139,7 @@ static Expr *application(Parser *s, unsigned depth) {
 }
 
 static Expr *path(Parser *s, unsigned depth) {
-  Expr *e = node(s, PATH, s->tok.at.start);
+  Expr *e = node(s, s->tok.kind == TOK_PATH ? PATH : PATHP, s->tok.at.start);
   if (!e) return NULL;
   advance(s);
   e->as.path.type = atom(s, depth);
@@ -196,20 +196,73 @@ static Expr *quotient(Parser *s, unsigned depth) {
   return e;
 }
 
-static Expr *lambda(Parser *s, unsigned depth) {
-  const char *hint = "write fun (x : A) => body";
-  Expr *e;
-  if (!room(s, depth)) return NULL;
-  e = node(s, LAMBDA, s->tok.at.start);
+static int walls(Parser *s, unsigned depth, Wall **tail) {
+  if (accept(s, TOK_RBRACE)) return 1;
+  if (!room(s, depth)) return 0;
+  do {
+    Item *i = item(s);
+    Wall *w;
+    Face **face;
+    if (!i) return 0;
+    w = &i->wall;
+    face = &w->face;
+    do {
+      i = item(s);
+      if (!i) return 0;
+      *face = &i->face;
+      i->face.dim = atom(s, depth);
+      if (!i->face.dim || !expect(s, TOK_EQ, "expected =", "write a dimension = i0 or i1"))
+        return 0;
+      i->face.end = atom(s, depth);
+      if (!i->face.end) return 0;
+      face = &i->face.next;
+    } while (accept(s, TOK_AND));
+    if (!expect(s, TOK_BODY, "expected =>", "write a face followed by => and a tube"))
+      return 0;
+    w->tube = term(s, depth + 1);
+    if (!w->tube) return 0;
+    *tail = w;
+    tail = &w->next;
+  } while (accept(s, TOK_COMMA));
+  return expect(s, TOK_RBRACE, "expected a comma or }", "separate walls with commas and close the system");
+}
+
+static Expr *kan(Parser *s, unsigned depth) {
+  Expr *e = node(s, s->tok.kind == TOK_HCOMP ? HCOMP : TRANSPORT, s->tok.at.start);
   if (!e) return NULL;
   advance(s);
+  e->as.comp.type = atom(s, depth);
+  if (!e->as.comp.type) return NULL;
+  if (e->kind == HCOMP &&
+      (!expect(s, TOK_LBRACE, "expected {", "enclose the walls in braces") ||
+       !walls(s, depth, &e->as.comp.walls))) return NULL;
+  e->as.comp.base = atom(s, depth);
+  if (!e->as.comp.base) return NULL;
+  e->at.end = s->end;
+  return e;
+}
+
+/* Look through comments without consuming a parenthesized domain. */
+static int starts_pi(Parser look) {
+  return accept(&look, TOK_LP) && accept(&look, TOK_NAME) && look.tok.kind == TOK_COLON;
+}
+
+static Expr *binder(Parser *s, unsigned depth, ExprKind kind) {
+  const char *hint = kind == PI ? "write (x : A) -> B" : "write fun (x : A) => body";
+  Expr *e;
+  if (!room(s, depth)) return NULL;
+  e = node(s, kind, s->tok.at.start);
+  if (!e) return NULL;
+  if (kind == LAMBDA) advance(s);
   if (!expect(s, TOK_LP, "expected (", hint)) return NULL;
   e->as.lambda.name = s->tok.at;
   if (!expect(s, TOK_NAME, "expected a binder name", hint) ||
       !expect(s, TOK_COLON, "expected :", hint)) return NULL;
   e->as.lambda.type = term(s, depth + 1);
-  if (!e->as.lambda.type || !expect(s, TOK_RP, "expected )", hint) ||
-      !expect(s, TOK_BODY, "expected =>", hint)) return NULL;
+  if (!e->as.lambda.type || !expect(s, TOK_RP, "expected )", hint)) return NULL;
+  if (kind == PI) {
+    if (!expect(s, TOK_ARROW, "expected ->", hint)) return NULL;
+  } else if (!expect(s, TOK_BODY, "expected =>", hint)) return NULL;
   e->as.lambda.body = term(s, depth + 1);
   if (!e->as.lambda.body) return NULL;
   e->at.end = s->end;
@@ -218,10 +271,12 @@ static Expr *lambda(Parser *s, unsigned depth) {
 
 static Expr *term(Parser *s, unsigned depth) {
   Expr *e;
+  if (s->tok.kind == TOK_LP && starts_pi(*s)) return binder(s, depth, PI);
   switch (s->tok.kind) {
-    case TOK_FUN: return lambda(s, depth);
+    case TOK_FUN: return binder(s, depth, LAMBDA);
     case TOK_QUOT: e = quotient(s, depth); break;
-    case TOK_PATH: e = path(s, depth); break;
+    case TOK_PATH: case TOK_PATHP: e = path(s, depth); break;
+    case TOK_TRANSPORT: case TOK_HCOMP: e = kan(s, depth); break;
     default: e = application(s, depth); break;
   }
   if (!e || s->tok.kind != TOK_ARROW) return e;

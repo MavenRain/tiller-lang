@@ -37,6 +37,7 @@ static int initial(int c) {
 static TokenKind word(const char *s, size_t len) {
   static const struct { const char *text; TokenKind kind; } words[] = {
     {"def", TOK_DEF}, {"fun", TOK_FUN}, {"Path", TOK_PATH}, {"refl", TOK_REFL},
+    {"PathP", TOK_PATHP}, {"transport", TOK_TRANSPORT}, {"hcomp", TOK_HCOMP},
     {"quot", TOK_QUOT}, {"cell", TOK_CELL}, {"cocell", TOK_COCELL}, {"by", TOK_BY}
   };
   size_t i;
@@ -78,6 +79,8 @@ static TokenKind read_token(Lexer *in) {
     case '{': return TOK_LBRACE;
     case '}': return TOK_RBRACE;
     case ',': return TOK_COMMA;
+    case '=': return TOK_EQ;
+    case '&': return TOK_AND;
     case ':': return TOK_COLON;
     default: return TOK_BAD;
   }
