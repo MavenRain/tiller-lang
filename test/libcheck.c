@@ -143,6 +143,41 @@ static void vector_file(const char *path) {
   puts("ggml: controlvector, llama, 1 layer, direction.1 F32[4] exact");
 }
 
+/* ggml can report a trailing singleton as a rank-one shape. Check both
+ * extents explicitly. The portable gate also checks the stored ranks. */
+static void adapter_file(const char *path) {
+  static const char *keys[] = {"general.type", "general.architecture", "adapter.type"};
+  static const char *values[] = {"adapter", "llama", "lora"};
+  static const char *names[] = {"blk.0.attn_output.weight.lora_a", "blk.0.attn_output.weight.lora_b"};
+  static const int raw[][4] = {{1102,1098,-1080,1120}, {754,383,-296,293}};
+  struct ggml_context *data = NULL;
+  struct gguf_init_params params = {false, &data};
+  struct gguf_context *file = gguf_init_from_file(path, params);
+  int64_t key;
+  int i, j;
+  require(file && data && gguf_get_version(file) == 3 && gguf_get_n_tensors(file) == 2,
+          "read one adapter pair");
+  for (i = 0; i < 3; i++) {
+    key = gguf_find_key(file, keys[i]);
+    require(key >= 0 && gguf_get_kv_type(file, key) == GGUF_TYPE_STRING &&
+            !strcmp(gguf_get_val_str(file, key), values[i]), keys[i]);
+  }
+  key = gguf_find_key(file, "adapter.lora.alpha");
+  require(key >= 0 && gguf_get_kv_type(file, key) == GGUF_TYPE_FLOAT32 &&
+          gguf_get_val_f32(file, key) == 1.0f, "adapter alpha");
+  for (i = 0; i < 2; i++) {
+    struct ggml_tensor *v = ggml_get_tensor(data, names[i]);
+    require(gguf_find_tensor(file, names[i]) == i && v && v->data && v->type == GGML_TYPE_F32 &&
+            v->ne[0] == (i ? 1 : 4) && v->ne[1] == (i ? 4 : 1) && ggml_nelements(v) == 4,
+            names[i]);
+    for (j = 0; j < 4; j++)
+      require(((const float *)v->data)[j] == raw[i][j]/2048.0f, "adapter coefficient");
+  }
+  gguf_free(file);
+  ggml_free(data);
+  puts("ggml: llama LoRA adapter, alpha 1, F32[4,1] and F32[1,4] exact");
+}
+
 int main(int argc, char **argv) {
   Measurement stats = {0};
   ggml_backend_dev_t no_offload[] = {NULL};
@@ -151,11 +186,15 @@ int main(int argc, char **argv) {
   size_t n;
   FILE *f;
   int pairs = argc == 4 && !strcmp(argv[3], "--pairs");
+  if (argc == 3 && !strcmp(argv[1], "--adapter")) {
+    adapter_file(argv[2]);
+    return fflush(stdout) || ferror(stdout) ? 1 : 0;
+  }
   if (argc == 3 && !strcmp(argv[1], "--control")) {
     vector_file(argv[2]);
     return fflush(stdout) || ferror(stdout) ? 1 : 0;
   }
-  require(argc == 3 || pairs, "usage: libcheck MODEL TRACE [--pairs]");
+  require(argc == 3 || pairs, "usage: libcheck MODEL TRACE [--pairs] | --control FILE | --adapter FILE");
   f = fopen(argv[2], "rb");
   require(f != NULL, "open trace");
   n = fread(trace, 1, sizeof(trace), f);

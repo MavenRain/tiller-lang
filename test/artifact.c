@@ -5,6 +5,7 @@
 #include "../src/gguf.h"
 #include "../src/sha3.h"
 #include <dirent.h>
+#include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,8 +52,10 @@ static void read_text(const char *path, char *dst) {
 }
 
 static void run(int status, const char *error, const char *const args[]) {
-  pid_t pid = fork();
+  pid_t pid;
   int result;
+  require(!fflush(stdout), "flush progress before fork");
+  pid = fork();
   require(pid >= 0, "fork");
   if (!pid) {
     if (!freopen("out", "wb", stdout) || !freopen("err", "wb", stderr)) _exit(126);
@@ -170,7 +173,8 @@ static void artifact(Model *m, const char *path, const char *base, const char *m
   require(number(out->value, 4) == 8 && number(out->value+4, 8) == count, "outputs");
   ir = field(m, "tiller.program.ir", 9);
   require(number(ir->value, 4) == 0 && ir->length > 12+8+68*count &&
-          !memcmp(ir->value+12, "TIR1", 4) && number(ir->value+16, 4) == count, "graph header");
+          !memcmp(ir->value+12, !strcmp(mode, "adapter") ? "TLA1" : "TIR1", 4) &&
+          number(ir->value+16, 4) == count, "graph header");
   sha3_256(ir->value+12, ir->length-12, digest);
   string(m, "tiller.program.root", digest);
   if (!strcmp(mode, "bundle")) {
@@ -480,11 +484,179 @@ static void interrupted_write(void) {
   require(!remove("retry.gguf"), "remove retried bundle");
 }
 
+#define TRAIN "--prelude", TEST_ROOT "/prelude/llama.tl", "--prelude", TEST_ROOT "/prelude/train.tl"
+#define TRAIN_FILE TEST_ROOT "/examples/train.tl"
+#define EXAMPLE "--prelude", TEST_ROOT "/prelude/llama.tl"
+#define FACTORS TEST_ROOT "/test/s8/adapter.tl"
+#define TARGET "blk.0.attn_output.weight"
+#define EMBEDDING_NAME "token_embd.weight"
+#define HEAD_NAME "output.weight"
+
+static double binary(const unsigned char *p) {
+  uint32_t word = (uint32_t)number(p, 4);
+  float value;
+  memcpy(&value, &word, sizeof(value));
+  return value;
+}
+
+static const Weight *matrix(const Model *m, const char *name, unsigned x, unsigned y) {
+  const Weight *w = gguf_find(m, name, strlen(name));
+  require(w && w->encoding == ENCODED_F32 && w->shape.rank == 2 &&
+          w->shape.dim[0] == x && w->shape.dim[1] == y &&
+          w->bytes == 4*x*y && !(w->offset % 32), name);
+  return w;
+}
+
+static void adapter_fields(const Model *m, const char *target, unsigned rank) {
+  const Metadata *ir = field(m, "tiller.program.ir", 9);
+  const unsigned char *name = ir->value + 12 + 8 + 2*68;
+  const Metadata *alpha = field(m, "adapter.lora.alpha", 6);
+  require(m->count == 2 && m->field_count == 12 && m->alignment == 32, "adapter header");
+  string(m, "general.type", "adapter");
+  string(m, "general.architecture", "llama");
+  string(m, "adapter.type", "lora");
+  require(alpha->length == 4 && binary(alpha->value) == rank, "F32 alpha equals rank");
+  require(ir->length >= 12+8+2*68+8+strlen(target) &&
+          number(name, 8) == strlen(target) &&
+          !memcmp(name+8, target, strlen(target)), "committed adapter target");
+}
+
+static double lane(const Weight *w, unsigned i, unsigned j) {
+  require(i < w->shape.dim[0] && j < w->shape.dim[1], "factor coordinates");
+  return binary(w->data + 4*(i+w->shape.dim[0]*j));
+}
+
+/* Load the learned matrices back from disk. Contract them in binary64
+ * and also with grid rounding after each product. The reference trace
+ * independently derives both factors and the post-update forward pass. */
+static void trained_adapter(void) {
+  static const int x[] = {812, 658, -622, 858}, delta[] = {584, 297, -229, 227};
+  static const int left[] = {1102, 1098, -1080, 1120}, right[] = {754, 383, -296, 293};
+  Model m = {0};
+  const Weight *a, *b;
+  double exact = 0, grid = 0, peak = 0;
+  unsigned j;
+  COMMAND(0, NULL, BASE, TRAIN, "run", TRAIN_FILE, "adapterA", "adapterB");
+  strcpy(expected, reply);
+  COMMAND(0, NULL, BASE, TRAIN, "compile", "--lora", TARGET, TRAIN_FILE, "trained.gguf",
+          "adapterA", "adapterB");
+  require(strstr(reply, "\"mode\":\"adapter\"") != NULL, "adapter compile mode");
+  artifact(&m, "trained.gguf", LLAMA, "adapter", 2);
+  adapter_fields(&m, TARGET, 1);
+  a = matrix(&m, TARGET ".lora_a", 4, 1);
+  b = matrix(&m, TARGET ".lora_b", 1, 4);
+  require(a->offset == 0 && b->offset == 32, "aligned rank-one pair");
+  for (j = 0; j < 4; j++) {
+    require(lane(a,j,0) == left[j]/2048.0 && lane(b,0,j) == right[j]/2048.0,
+            "trained coefficients");
+    exact += x[j]*lane(a,j,0)/2048.0;
+    grid += nearbyint(x[j]*lane(a,j,0));
+  }
+  for (j = 0; j < 4; j++) {
+    double y = lane(b,0,j);
+    require(nearbyint(grid*y) == delta[j], "recovered update on the fixed grid");
+    peak = fmax(peak, fabs(y*exact - delta[j]/2048.0));
+  }
+  printf("s8 adapter: applied rank-one update max_abs=%.12g\n", peak);
+  require(peak < 0.001, "applied update error");
+  COMMAND(1, "MODEL_REQUIRED", "run", "--artifact", "trained.gguf");
+  COMMAND(1, "ARTIFACT_BASE", "--gguf", EDIT, "run", "--artifact", "trained.gguf");
+  COMMAND(2, "IO", BASE, TRAIN, "compile", "--lora", TARGET, TRAIN_FILE, "trained.gguf",
+          "adapterA", "adapterB");
+  damage(&m, field(&m, "general.type", 8)->value+8, "ARTIFACT_FORMAT");
+  damage(&m, field(&m, "general.architecture", 8)->value+8, "ARTIFACT_FORMAT");
+  damage(&m, field(&m, "adapter.type", 8)->value+8, "ARTIFACT_FORMAT");
+  damage(&m, field(&m, "adapter.lora.alpha", 6)->value, "ARTIFACT_FORMAT");
+  damage(&m, m.source+m.metadata_end+8+strlen(TARGET)+6, "ARTIFACT_FORMAT");
+  damage(&m, a->data, "ARTIFACT_FORMAT");
+  damage(&m, b->data, "ARTIFACT_FORMAT");
+  damage(&m, a->data+a->bytes, "ARTIFACT_FORMAT");
+  change_graph(&m, 8+2*68+7, "ARTIFACT_FORMAT");
+  change_graph(&m, 8+2*68+8, "LORA_TARGET");
+  gguf_free(&m);
+}
+
+/* Apply one non-square projection and check every embedding row via
+ * an independent contraction of the rank dimension. The orientation
+ * law also gives the chosen stimulus and gold row as guest observations. */
+static void orientations(void) {
+  static const int stimulus[] = {1024, 512, -512, -1024};
+  static const int expected_head[] = {288, 960, -288, 384, -384, -960, 192, -96};
+  static const int expected_lookup[] = {0, -512, 0, 512};
+  Model projection = {0}, embedding = {0}, other = {0};
+  const Weight *a, *b, *lookup, *expand;
+  double z[2] = {0};
+  unsigned i, j, k;
+  COMMAND(0, NULL, BASE, EXAMPLE, "run", FACTORS, "factorA", "factorB");
+  strcpy(expected, reply);
+  COMMAND(0, NULL, BASE, EXAMPLE, "compile", "--lora", HEAD_NAME, FACTORS, "head.gguf",
+          "factorA", "factorB");
+  artifact(&projection, "head.gguf", LLAMA, "adapter", 2);
+  adapter_fields(&projection, HEAD_NAME, 2);
+  a = matrix(&projection, HEAD_NAME ".lora_a", 4, 2);
+  b = matrix(&projection, HEAD_NAME ".lora_b", 2, 8);
+  COMMAND(0, NULL, BASE, EXAMPLE, "compile", "--lora", "blk.0.ffn_up.weight", FACTORS,
+          "up.gguf", "factorA", "factorB");
+  artifact(&other, "up.gguf", LLAMA, "adapter", 2);
+  adapter_fields(&other, "blk.0.ffn_up.weight", 2);
+  require(!same_field(&other, &projection, "tiller.program.root", 8), "distinct targets");
+  gguf_free(&other);
+  COMMAND(0, NULL, BASE, EXAMPLE, "run", FACTORS, "factorB", "embeddingB");
+  strcpy(expected, reply);
+  COMMAND(0, NULL, BASE, EXAMPLE, "compile", "--lora", EMBEDDING_NAME, FACTORS, "emb.gguf",
+          "factorB", "embeddingB");
+  artifact(&embedding, "emb.gguf", LLAMA, "adapter", 2);
+  adapter_fields(&embedding, EMBEDDING_NAME, 2);
+  lookup = matrix(&embedding, EMBEDDING_NAME ".lora_a", 2, 8);
+  expand = matrix(&embedding, EMBEDDING_NAME ".lora_b", 2, 4);
+  for (k = 0; k < 2; k++)
+    for (i = 0; i < 4; i++) z[k] += stimulus[i]*lane(a,i,k);
+  for (j = 0; j < 8; j++) {
+    double score = 0;
+    for (k = 0; k < 2; k++) score += z[k]*lane(b,k,j);
+    require(score == expected_head[j], "applied head");
+    for (i = 0; i < 4; i++) {
+      double row = 0, ordinary = 0;
+      for (k = 0; k < 2; k++) {
+        row += lane(lookup,k,j)*lane(expand,k,i);
+        ordinary += lane(a,i,k)*lane(b,k,j);
+      }
+      require(row == ordinary, "embedding and head update differ");
+      if (j == 4) require(row*2048 == expected_lookup[i], "gold row");
+    }
+  }
+  gguf_free(&projection);
+  gguf_free(&embedding);
+}
+
+static void adapter_failures(void) {
+#define BAD_PAIR(code, target, ...) \
+  COMMAND(1, code, BASE, EXAMPLE, "compile", "--lora", target, FACTORS, "none.gguf", __VA_ARGS__)
+  BAD_PAIR("LORA_PAIR", HEAD_NAME, "factorA");
+  BAD_PAIR("LORA_PAIR", HEAD_NAME, "factorA", "factorB", "factorA");
+  BAD_PAIR("LORA_TARGET", "output_norm.weight", "factorA", "factorB");
+  BAD_PAIR("LORA_TARGET", "nowhere.weight", "factorA", "factorB");
+  BAD_PAIR("LORA_TARGET", "output.weight.lora_b", "factorA", "factorB");
+  BAD_PAIR("LORA_SHAPE", HEAD_NAME, "stimulus", "factorB");
+  BAD_PAIR("LORA_SHAPE", HEAD_NAME, "factorA", "one");
+  BAD_PAIR("LORA_SHAPE", HEAD_NAME, "factorB", "factorA");
+  BAD_PAIR("LORA_SHAPE", TARGET, "factorA", "factorB");
+  BAD_PAIR("LORA_SHAPE", TARGET, "factorA", "wrongRank");
+  BAD_PAIR("LORA_SHAPE", EMBEDDING_NAME, "factorA", "factorB");
+  BAD_PAIR("LORA_SHAPE", EMBEDDING_NAME, "factorB", "wrongRank");
+  BAD_PAIR("LORA_SHAPE", EMBEDDING_NAME, "factorB", "factorB");
+#undef BAD_PAIR
+  COMMAND(1, "LORA_MODEL", "--gguf", TINY, "compile", "--lora", "blk.0.f32", OLD,
+          "none.gguf", "decoded", "decoded");
+  require(access("none.gguf", F_OK) != 0, "failed adapter wrote a file");
+}
+
 static void cleanup(void) {
   static const char *const files[] = {
     "v.gguf", "overlay.gguf", "bundle.gguf", "copy.gguf", "alternate.gguf",
     "bad.gguf", "truncated.gguf", "meta.gguf", "edit.gguf", "mixed.gguf",
-    "alias.gguf", "order.gguf", "two.gguf", "slots.gguf", "all.gguf", "out", "err"
+    "alias.gguf", "order.gguf", "two.gguf", "slots.gguf", "all.gguf", "out", "err",
+    "trained.gguf", "head.gguf", "up.gguf", "emb.gguf"
   };
   size_t i;
   for (i = 0; i < sizeof(files)/sizeof(*files); i++) require(!remove(files[i]), files[i]);
@@ -501,8 +673,16 @@ int main(void) {
   two_slots();
   trace_limit();
   bad_requests();
-  cleanup();
+  require(written == 13 && refused == 32, "S7 coverage");
   printf("s7 artifacts: %u files reloaded, %u refusals, graph and tensor identities ok\n",
          written, refused);
+  written = refused = 0;
+  trained_adapter();
+  orientations();
+  adapter_failures();
+  require(written == 4 && refused == 27, "S8 coverage");
+  printf("s8 adapters: %u files reloaded, %u refusals, projections and embeddings ok\n",
+         written, refused);
+  cleanup();
   return 0;
 }

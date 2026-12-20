@@ -89,7 +89,8 @@ numeric     = "Fx" "[" number "," number "]"
             | ("fxAdd" | "fxSub" | "fxMul" | "fxNeg" | "fxMax") "[" atom "]"
             | ("fxLt" | "fxEq") "[" atom "," atom "]"
             | "fxDiv" "[" atom "]" signed
-            | "fxLookup" "[" atom "]" signed number
+            | ("fxLookup" | "fxLookupD") "[" atom "]" signed number
+            | "grad" "[" atom "]" atom
             | "Axis" "[" number "]" | "coord" "[" number "]" number
             | "Tensor" "[" dimensions "]" (atom | quoted)
             | "tensor" "[" atom "]" "{" [ term { "," term } ] "}"
@@ -203,6 +204,8 @@ or as the head of an application. For example, see
 | `fxNeg [F]`, `fxDiv [F] d` | F → F. The divisor d is an unscaled nonzero integer literal from -32768 to 32767. |
 | `fxLt [F, B]`, `fxEq [F, B]` | F → F → B. Two distinct nullary cells of B supply false, then true. |
 | `fxLookup [T] a h` | T → F → F for a depth-one table T with one indexed F answer. Origin a fits F and stride h is 1 through 32767, both in numerator units. |
+| `fxLookupD [T] a h` | T → T → F → F. Supply a value table, a table of slopes at the same knots and the argument. Both tables have exactly type T. |
+| `grad [X] f` | For a known f of type X → Y, returns X → Y → X. Both tensors have the same Fx layout. The second argument supplies the output sensitivities. |
 | `Axis [n]`, `coord [n] i` | Index type for n positions, 1 through 1024, and a coordinate with 0 ≤ i < n. |
 | `Tensor [d1, ..., dk] F` | Tensor of fixed point values with one to four positive dimensions, product at most 1024. |
 | `tensor [V] {x, ...}` | Exactly one value of the element type per position of tensor V. The first axis varies fastest. |
@@ -218,6 +221,14 @@ sample. Arguments beyond the first or last sample select that endpoint.
 See the [computation rules](KERNEL.md#numeric-presentations) and
 [model reader](GGUF.md) for rounding, limits, and binding details.
 
+Write `(grad [V] cost) point seed`. The checker infers the output tensor
+type from the annotated function. Use a one-lane tensor for a scalar loss.
+The [polynomial example](../test/s8/analytic.tl) returns four lanes in two
+dimensions. The [table example](../test/s8/tables.tl) supplies derivatives
+of both signs. See [the supported graph](KERNEL.md#reverse-mode-gradients)
+for the treatment of clipping and repeated inputs. The new names remain
+[ordinary identifiers](../test/s8/axes.tl) outside bracketed forms.
+
 ## Canonical text
 
 `langc fmt FILE` writes source to stdout. `langc fmt --check FILE` compares
@@ -232,7 +243,7 @@ writing any source.
 
 ## Prelude and execution
 
-S7 keeps the grammar unchanged. Up to two consecutive `--prelude LIB`
+Up to two consecutive `--prelude LIB`
 options follow `--gguf MODEL` when present. For `check`, source `run`
 and `compile`, read each LIB in order, append LF unless it is empty or
 already ends in LF, and read FILE into the same buffer. The combined
@@ -249,6 +260,10 @@ change the program or the store.
 model and selects closed observations by the same rules. The compiled
 entry point has no free inputs. `run --artifact OUT` accepts neither
 preludes nor a second selection. See [the format and refusals](GGUF.md#augmented-gguf).
+
+`compile --lora WEIGHT FILE OUT A B` selects a pair of matrix-valued
+definitions. WEIGHT is the full GGUF name of the base matrix. Choose
+one output mode per invocation. See [adapter shapes](GGUF.md#lora-adapters).
 
 ## Checks and refusals
 
@@ -290,6 +305,9 @@ otherwise. File errors without a source position use line and column zero.
 | 1 | `COCELL_ANSWER`, `OBSERVE_DEPTH` | Inconsistent answers or transitions, or invalid test length |
 | 1 | `FX_SCALE`, `FX_LITERAL`, `FX_TYPE`, `DIV_LITERAL` | Invalid layout, numerator, scalar type or divisor |
 | 1 | `FX_TRUTH`, `FX_TABLE`, `FINITE_ENUM` | Invalid comparison result, table parameters or unavailable small enumeration |
+| 1 | `GRAD_TYPE`, `GRAD_FUNCTION`, `GRAD_SCALE` | Invalid input tensor, wrong function domain or output, or different Fx layouts |
+| 1 | `GRAD_BODY`, `GRAD_INDEX`, `GRAD_TABLE` | Unsupported open computation, variable projection or missing or nonconstant table pair |
+| 1 | `LORA_MODEL`, `LORA_TARGET`, `LORA_PAIR`, `LORA_SHAPE` | Invalid base, matrix name, factor count or dimensions |
 | 1 | `COORD_RANGE`, `TENSOR_SHAPE`, `TENSOR_SIZE`, `TENSOR_TYPE` | Invalid coordinate, dimensions, entry count or computational tensor |
 | 1 | `STORAGE_TYPE`, `WEIGHT_TYPE`, `WEIGHT_NAME`, `MODEL_REQUIRED` | Missing encoding, expected type, usable name or model |
 | 1 | `TENSOR_MISSING`, `WEIGHT_SHAPE`, `WEIGHT_ENCODING` | Name, shape or encoding mismatch at the bound tensor name |

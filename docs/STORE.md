@@ -212,6 +212,54 @@ can represent several outputs. Even a single output has a separate
 definition hash within that graph. Replay verifies the exact pinned
 model independently of any store update.
 
+## Gradients and adapters
+
+S8 retains the application ID, schema version 2, canonical token rules
+and cache verdicts. The two bracketed forms were outside the earlier
+grammar. The unbracketed names retain their old meaning. The resolver
+visits the tensor type and function in `grad [X] f`, both tables in a
+paired lookup and all references inside types. Previously accepted
+declarations keep their identities and judgments. Use S8 or newer for
+stores containing these constructs. To move back to an older compiler,
+export and recheck the compatible declarations in a fresh store.
+
+Checking a gradient depends on the function body. A declaration that
+performs this transformation must be rechecked on a dependency edit.
+The existing parametric rule still covers a plain nondependent call to
+an already checked derivative with unchanged input types. The temporary
+reverse graph is absent from SQLite. Export and artifact replay derive
+it afresh. A LoRA file is a derived output. It never replaces the model
+row or adds a second snapshot.
+
+Use fresh database and output paths. The first preview below is intended
+to fail at `firstProbe`. It replaces only the slopes and leaves the
+forward samples intact.
+
+```text
+build/langc --gguf build/llama.gguf --db build/train.db add prelude/llama.tl
+build/langc --db build/train.db add prelude/train.tl
+build/langc --db build/train.db add test/s8/training.tl
+build/langc --db build/train.db affected test/s8/wrong-slopes.tl
+build/langc --db build/train.db add examples/train.tl
+build/langc --db build/train.db add test/s6/store.tl
+build/langc --gguf build/llama-edit.gguf --db build/train.db affected test/s6/revised.tl
+build/langc --gguf build/llama-edit.gguf --db build/train.db update test/s6/revised.tl
+build/langc --db build/train.db query history representationDerivative
+build/langc --db build/train.db rename adapterA learnedA
+build/langc --db build/train.db export build/train-view
+build/langc --gguf build/train-view/model.gguf compile --lora blk.0.attn_output.weight build/train-view/tiller.tl build/learned.gguf learnedA adapterB
+build/langc --gguf build/train-view/model.gguf run --artifact build/learned.gguf
+```
+
+The [store gate](../test/store.c) checks the database bytes after dry
+runs and refusals. The model change alone still fails at `headMatches`.
+The joint edit reaches both gradient functions through omitted bindings,
+including the unchanged embedding and attention weights, and reaches
+`sameHead` through its type. It checks five tests and two proofs.
+Each derivative has two revisions. The independent slope table keeps
+one. The gate checks the predicted factor identity, a one-row rename,
+both exported entry hashes, replay and re-import with one current model.
+
 ## What is hashed
 
 An immutable declaration is a byte string in the following format.

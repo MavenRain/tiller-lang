@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define LANGC_VERSION "0.7.0-s7"
+#define LANGC_VERSION "0.8.0-s8"
 
 typedef struct {
   const char *model, *prelude[2];
@@ -13,7 +13,7 @@ typedef struct {
   int count;
   char **names;
   ArtifactMode mode;
-  const char *output;
+  const char *output, *target;
 } Inputs;
 
 typedef enum { CHECK, JSON, FMT, FMT_CHECK, RUN, COMPILE, ARTIFACT } Mode;
@@ -181,7 +181,7 @@ static Verdict process(const char *file, Mode mode, Inputs in) {
       check_definitions(&k, &p);
       if (!e->code && mode == RUN) observation = write_trace(&k, &p, in.count, in.names);
       if (!e->code && mode == COMPILE)
-        v = (Verdict)compile_artifact(&k, &p, in.mode, in.output, in.count, in.names);
+        v = (Verdict)compile_artifact(&k, &p, in.mode, in.output, in.target, in.count, in.names);
       else if (e->code) v = !strcmp(e->code, "OOM") ? FAULT : REFUSE;
     }
     free_kernel(&k);
@@ -223,6 +223,11 @@ int main(int argc, char **argv) {
     int start = 2;
     if (!strcmp(argv[start], "--bundle")) { in.mode = BUNDLE; start++; }
     else if (!strcmp(argv[start], "--control")) { in.mode = CONTROL_VECTOR; start++; }
+    else if (!strcmp(argv[start], "--lora") && argc > start+1) {
+      in.mode = LORA_ADAPTER;
+      in.target = argv[start+1];
+      start += 2;
+    }
     if (argc >= start + 2 && strncmp(argv[start], "--", 2)) {
       in.output = argv[start + 1];
       in.count = argc - start - 2;
@@ -250,6 +255,7 @@ int main(int argc, char **argv) {
         "       langc [--gguf FILE] [--prelude FILE] [--prelude FILE] check [--json] FILE\n"
         "       langc [--gguf FILE] [--prelude FILE] [--prelude FILE] run FILE NAME [NAME ...]\n"
         "       langc --gguf BASE [--prelude LIB] [--prelude LIB] compile [--bundle|--control] FILE OUT NAME [NAME ...]\n"
+        "       langc --gguf BASE [--prelude LIB] [--prelude LIB] compile --lora WEIGHT FILE OUT A B\n"
         "       langc [--gguf BASE] run --artifact OUT\n"
         "       langc fmt [--check] FILE\n"
         "       langc [--gguf FILE] [--db PATH] add|update|affected FILE\n"

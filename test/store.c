@@ -109,11 +109,11 @@ static void unchanged(const char *path, const char *before) {
 }
 
 static void invoke_with_outputs(int status, const char *command, const char *a, const char *b,
-                                const char *first, const char *second) {
+                                const char *first, const char *second, const char *target) {
   /* A later failure can name the subject after the caller's buffer is gone. */
   static char named[8192];
   char buf[8192];
-  const char *args[11];
+  const char *args[13];
   int n = 0, result, plain = !strcmp(command, "check") || !strcmp(command, "fmt") ||
                             !strcmp(command, "run") || !strcmp(command, "compile");
   size_t len;
@@ -132,6 +132,10 @@ static void invoke_with_outputs(int status, const char *command, const char *a, 
     args[n++] = db;
   }
   args[n++] = command;
+  if (target) {
+    args[n++] = "--lora";
+    args[n++] = target;
+  }
   if (!strncmp(a, "test/", 5)) {
     snprintf(buf, sizeof(buf), "%s/%s", root, a);
     a = buf;
@@ -164,7 +168,7 @@ static void invoke_with_outputs(int status, const char *command, const char *a, 
 }
 
 static void invoke(int status, const char *command, const char *a, const char *b) {
-  invoke_with_outputs(status, command, a, b, NULL, NULL);
+  invoke_with_outputs(status, command, a, b, NULL, NULL, NULL);
 }
 
 #define S4(name) "test/s4/" name ".tl"
@@ -847,24 +851,26 @@ static void inference_store(void) {
   require(!remove(db), db);
 }
 
-static void compile_export(void) {
+static void compile_export(const char *first, const char *second, const char *target) {
   char trace[DIGEST_SIZE], before[DIGEST_SIZE], hash[DIGEST_SIZE];
   const Metadata *ir;
   Model m = {0};
   checksum(db, before);
   invoke(0, "export", "entry", NULL);
   external = "entry/model.gguf";
-  invoke_with_outputs(0, "run", "entry/tiller.tl", NULL, "steered", "generated");
+  invoke_with_outputs(0, "run", "entry/tiller.tl", NULL, first, second, NULL);
   checksum("out", trace);
-  invoke_with_outputs(0, "compile", "entry/tiller.tl", "entry.gguf", "steered", "generated");
+  invoke_with_outputs(0, "compile", "entry/tiller.tl", "entry.gguf", first, second, target);
   CHECK("outputs", 2);
   require(gguf_load(&m, "entry.gguf") == MODEL_OK, "read exported entry");
   ir = gguf_field(&m, "tiller.program.ir");
   require(ir && ir->tag == 9 && ir->length > 12+8+2*68 &&
-          !memcmp(ir->value+12, "TIR1", 4), "entry graph");
-  hash_of("SELECT hash FROM names WHERE name='steered'", hash);
+          !memcmp(ir->value+12, target ? "TLA1" : "TIR1", 4), "entry graph");
+  hash_of(target ? "SELECT hash FROM names WHERE name='learnedA'" :
+                   "SELECT hash FROM names WHERE name='steered'", hash);
   require(!memcmp(ir->value+24, hash, 64), "first root agrees with store");
-  hash_of("SELECT hash FROM names WHERE name='generated'", hash);
+  hash_of(target ? "SELECT hash FROM names WHERE name='adapterB'" :
+                   "SELECT hash FROM names WHERE name='generated'", hash);
   require(!memcmp(ir->value+24+68, hash, 64), "second root agrees with store");
   gguf_free(&m);
   invoke(0, "run", "--artifact", "entry.gguf");
@@ -917,7 +923,69 @@ static void control_store(void) {
   invoke(0, "rename", "direction", "contrastDirection");
   scalar("SELECT count(*) FROM audit", 1);
   verify_contents();
-  compile_export();
+  compile_export("steered", "generated", NULL);
+  round_trip_model(EDIT);
+  require(!remove(db), db);
+}
+
+/* A same-layout slope edit changes the gradient but leaves every
+ * forward table value alone. A model edit reaches both training graphs
+ * even though the edited output head is downstream from the losses. */
+static void training_store(void) {
+  char before[DIGEST_SIZE], old[DIGEST_SIZE], proposed[DIGEST_SIZE], actual[DIGEST_SIZE];
+  db = "train.db";
+  external = LLAMA;
+  invoke(0, "add", PRELUDE, NULL);
+  external = NULL;
+  invoke(0, "add", TEST_ROOT "/prelude/train.tl", NULL);
+  CHECK("counts.affected", 38);
+  invoke(0, "add", "test/s8/training.tl", NULL);
+  CHECK("counts.tests", 2);
+  CHECK("counts.proofs", 1);
+  rejected("affected", "test/s8/wrong-slopes.tl", 1, "PATH_BOUNDARY", "firstProbe");
+  rejected("update", "test/s8/wrong-slopes.tl", 1, "PATH_BOUNDARY", "firstProbe");
+  QUERY("history", "lossSlopes");
+  RESULTS(1);
+  invoke(0, "add", TEST_ROOT "/examples/train.tl", NULL);
+  CHECK("counts.tests", 2);
+  invoke(0, "add", "test/s6/store.tl", NULL);
+  scalar("SELECT count(*) FROM names JOIN typecache USING(hash) WHERE name IN "
+         "('probeDerivative','representationDerivative') AND verdict<>'parametric'", 2);
+  hash_of("SELECT hash FROM names WHERE name='adapterA'", old);
+  external = EDIT;
+  rejected("affected", "test/s0/empty.tl", 1, "PATH_BOUNDARY", "headMatches");
+  rejected("update", "test/s0/empty.tl", 1, "PATH_BOUNDARY", "headMatches");
+  checksum(db, before);
+  invoke(0, "affected", "test/s6/revised.tl", NULL);
+  CHECK("dry_run", 1);
+  CHECK("counts.tests", 5);
+  CHECK("counts.proofs", 2);
+  scalar("SELECT count(*) FROM json_each(?1,'$.definitions') WHERE value->>'name' IN "
+         "('embeddingWeights','mixWeights','headWeights','sameHead','probeDerivative',"
+         "'representationDerivative','adaptedLogits','adapterA','adapterB','classifier',"
+         "'adapted','initialUpdate','firstProbe')", 13);
+  hash_of("SELECT value->>'hash' FROM json_each(?1,'$.definitions') "
+          "WHERE value->>'name'='adapterA'", proposed);
+  require(strcmp(old, proposed) != 0, "pin reaches learned factors");
+  unchanged(db, before);
+  invoke(0, "update", "test/s6/revised.tl", NULL);
+  CHECK("counts.tests", 5);
+  CHECK("counts.proofs", 2);
+  external = NULL;
+  scalar("SELECT count(*) FROM model", 1);
+  hash_of("SELECT hash FROM names WHERE name='adapterA'", actual);
+  require(!strcmp(actual, proposed), "adapter preview predicts new identity");
+  QUERY("history", "probeDerivative");
+  RESULTS(2);
+  QUERY("history", "representationDerivative");
+  RESULTS(2);
+  QUERY("history", "lossSlopes");
+  RESULTS(1);
+  audit_changes();
+  invoke(0, "rename", "adapterA", "learnedA");
+  scalar("SELECT count(*) FROM audit", 1);
+  verify_contents();
+  compile_export("learnedA", "adapterB", "blk.0.attn_output.weight");
   round_trip_model(EDIT);
   require(!remove(db), db);
 }
@@ -1011,11 +1079,13 @@ int main(void) {
   legacy_store();
   inference_store();
   control_store();
+  training_store();
   require(!remove("out") && !remove("err") && !remove("view") && !remove("copy"), "cleanup");
   require(!chdir(root) && !remove(dir), "remove test directory");
   puts("s4 store: queries, aliases, one-row rename, rollback, cache and round trips ok");
   puts("s5 store: model pin, reopen, rebind, rollback, round trips and S4 upgrade ok");
   puts("s6 store: forward pass, model and type changes, rollback and reading export ok");
   puts("s7 store: control, generation, joint edit, one-row rename and export ok");
+  puts("s8 store: slopes, rollback, joint edit, gradient history and adapter export ok");
   return 0;
 }

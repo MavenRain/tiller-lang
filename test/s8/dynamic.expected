@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":7,"typed":6,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"GRAD_INDEX","def":"bad","line":7,"col":35,"message":"gradient projection needs fixed input coordinates","hint":"project the input at known coordinates before differentiating"}]}

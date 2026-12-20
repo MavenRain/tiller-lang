@@ -9,7 +9,7 @@ SQLFLAGS = -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 \
 SOURCES = $(wildcard src/*.c)
 HEADERS = $(wildcard src/*.h)
 KERNEL = src/check.c src/value.c src/face.c src/kan.c src/monoid.c src/finite.c src/data.c \
-         src/fx.c src/numeric.c src/gguf.c
+         src/fx.c src/numeric.c src/grad.c src/gguf.c
 
 .PHONY: all check clean
 
@@ -41,9 +41,9 @@ $(BUILD)/gate: test/gate.c Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(BUILD)"' -o $@ $<
 
 $(BUILD)/artifact: test/artifact.c test/coefficients.h src/gguf.c src/gguf.h src/fx.c src/fx.h src/sha3.c src/sha3.h Makefile | $(BUILD)
-	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(abspath $(BUILD))"' -DTEST_ROOT='"$(CURDIR)"' -o $@ test/artifact.c src/gguf.c src/fx.c src/sha3.c
+	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(abspath $(BUILD))"' -DTEST_ROOT='"$(CURDIR)"' -o $@ test/artifact.c src/gguf.c src/fx.c src/sha3.c -lm
 
-$(BUILD)/ast: test/ast.c src/lex.c src/parse.c $(HEADERS) | $(BUILD)
+$(BUILD)/ast: test/ast.c src/lex.c src/parse.c $(HEADERS) Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -o $@ test/ast.c src/lex.c src/parse.c
 
 $(BUILD)/face: test/face.c $(KERNEL) $(HEADERS) Makefile | $(BUILD)
@@ -66,11 +66,14 @@ $(BUILD)/libcheck: test/libcheck.c Makefile | $(BUILD)
 $(BUILD)/reference: test/reference.c test/coefficients.h Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -o $@ test/reference.c -lm
 
+$(BUILD)/gradient: test/gradient.c Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -o $@ test/gradient.c -lm
+
 $(BUILD)/writer: test/writer.c test/writer.h test/coefficients.h Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(BUILD)"' -o $@ test/writer.c
 
 check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(BUILD)/face $(BUILD)/finite $(BUILD)/writer \
-       $(BUILD)/fx $(BUILD)/gguf $(BUILD)/reference $(BUILD)/artifact
+       $(BUILD)/fx $(BUILD)/gguf $(BUILD)/reference $(BUILD)/gradient $(BUILD)/artifact
 	$(BUILD)/langc --version
 	$(BUILD)/sha3
 	$(BUILD)/ast
@@ -80,6 +83,7 @@ check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(
 	$(BUILD)/gguf
 	$(BUILD)/writer
 	$(BUILD)/reference
+	$(BUILD)/gradient
 	$(BUILD)/gate
 	$(BUILD)/artifact
 	$(BUILD)/store

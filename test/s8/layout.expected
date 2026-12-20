@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":5,"typed":4,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"GRAD_SCALE","def":"bad","line":5,"col":35,"message":"gradient layouts differ","hint":"use the same Fx width and scale for inputs and outputs"}]}

@@ -687,6 +687,61 @@ static void control_cases(void) {
   }
 }
 
+#define S8(name, code) CASE("test/s8/" name, "test/s8/" name ".tl", code)
+
+static void gradient_cases(void) {
+  const char *analytic[] = {"langc", "run", "test/s8/analytic.tl", "result", NULL};
+  const char *finite[] = {"langc", "run", "test/s8/finite.tl", "atPoint", "derivative",
+                          "aroundX", "aroundY", NULL};
+  const char *tables[] = {"langc", "run", "test/s8/tables.tl", "pull", NULL};
+  model = prelude = extension = NULL;
+  S8("analytic", "");
+  S8("edges", "");
+  S8("cancel", "");
+  S8("cancel-lookup", "");
+  S8("order", "");
+  S8("axes", "");
+  S8("distinct", "");
+  S8("tables", "");
+  S8("finite", "");
+  S8("domain", "GRAD_TYPE 3:22");
+  S8("codomain", "GRAD_FUNCTION 4:35");
+  S8("layout", "GRAD_SCALE 5:35");
+  S8("slope", "GRAD_TABLE 6:35");
+  S8("dependent", "GRAD_TABLE 6:35");
+  S8("dynamic", "GRAD_INDEX 7:35");
+  S8("opaque", "GRAD_BODY 2:67");
+  S8("outer", "GRAD_BODY 3:55");
+  S8("wrong-slopes", "NAME_UNKNOWN 1:18");
+  S8("seed", "TYPE_MISMATCH 6:31");
+  S8("slope-type", "TYPE_MISMATCH 6:48");
+  command(analytic, 0, OUT, "");
+  same(OUT, "test/s8/analytic.run.json");
+  command(finite, 0, OUT, "");
+  same(OUT, "test/s8/finite.run.json");
+  command(tables, 0, OUT, "");
+  same(OUT, "test/s8/tables.run.json");
+}
+
+static void training_cases(void) {
+  const char *trace[] = {"langc", "--gguf", LLAMA, "--prelude", LIB,
+    "--prelude", "prelude/train.tl", "run", "examples/train.tl", "probeLosses",
+    "firstProbeGradient", "probeWeights", "targetShift", "representationLosses",
+    "firstBGradient", "adapterA", "adapterB", "redContext", "redUpdate", "adaptedRed",
+    "adaptedLogits", "probabilities", "predictions", "adaptedProbabilities",
+    "adaptedPredictions", NULL};
+  model = LLAMA;
+  prelude = LIB;
+  S8("adapter", "");
+  CASE("prelude/train", "prelude/train.tl", "");
+  extension = "prelude/train.tl";
+  S8("training", "");
+  CASE("examples/train", "examples/train.tl", "");
+  command(trace, 0, OUT, "");
+  same(OUT, "examples/train.run.json");
+  model = prelude = extension = NULL;
+}
+
 int main(void) {
   CASE("test/s1/laws", "test/s1/laws.tl", "NAME_UNKNOWN 2:16");
   CASE("test/s0/empty", "test/s0/empty.tl", "");
@@ -745,5 +800,8 @@ int main(void) {
   puts("s6 gate: forward trace, reading, limits and output refusals ok");
   control_cases();
   puts("s7 gate: control, clipping and all 72 greedy prompts ok");
+  gradient_cases();
+  training_cases();
+  verify_totals("s8", 13, 895, 25, 21, 11);
   return 0;
 }

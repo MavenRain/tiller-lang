@@ -1,0 +1,1 @@
+{"schema":"tiller-run-v1","ok":true,"trace":[{"name":"atPoint","bits":16,"scale":8,"shape":[1],"raw":[41]},{"name":"derivative","bits":16,"scale":8,"shape":[2],"raw":[-177,-20]},{"name":"aroundX","bits":16,"scale":8,"shape":[2],"raw":[75,12]},{"name":"aroundY","bits":16,"scale":8,"shape":[2],"raw":[44,37]}],"diagnostics":[]}

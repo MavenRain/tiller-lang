@@ -14,7 +14,8 @@
 
 typedef struct { double x[32]; } Vector;
 enum Group { INPUT, ATTENTION, BLOCK, LOGITS, MEANS, PCA, PROBES, LABEL, GROUPS,
-             PIECE_ID, LENGTH_ID, COMPLETION_ID, MATRIX };
+             PIECE_ID, LENGTH_ID, COMPLETION_ID, MATRIX, VOTES, COLUMN_A, ROW_B,
+             PROBE_LOSS, REPRESENTATION_LOSS, PROBABILITY };
 typedef struct {
   const char *name;
   enum Group group;
@@ -148,6 +149,20 @@ typedef struct {
   Vector ffn_norm, gate, up, product, hidden, output, logits;
 } Frame;
 
+static void complete_frame(Frame *f) {
+  unsigned i;
+  f->ffn_norm = rms(FFN_GAIN, f->residual);
+  f->gate = project(GATE, f->ffn_norm);
+  f->up = project(UP, f->ffn_norm);
+  for (i = 0; i < 8; i++) {
+    double g = f->gate.x[i];
+    f->product.x[i] = mul(mul(g, softmax(0, g).x[1]), f->up.x[i]);
+  }
+  f->hidden = combine(f->residual, project(DOWN, f->product), 1);
+  f->output = rms(FINAL_GAIN, f->hidden);
+  f->logits = project(HEAD, f->output);
+}
+
 static Frame with_offset(unsigned token, const Frame *past, const Vector *input) {
   Frame f = {0};
   unsigned i;
@@ -164,16 +179,7 @@ static Frame with_offset(unsigned token, const Frame *past, const Vector *input)
     f.context = combine(scaled(past->v, f.mass.x[0]), scaled(f.v, f.mass.x[1]), 1);
   } else f.context = f.v;
   f.residual = combine(f.embedding, project(MIX, f.context), 1);
-  f.ffn_norm = rms(FFN_GAIN, f.residual);
-  f.gate = project(GATE, f.ffn_norm);
-  f.up = project(UP, f.ffn_norm);
-  for (i = 0; i < 8; i++) {
-    double g = f.gate.x[i];
-    f.product.x[i] = mul(mul(g, softmax(0, g).x[1]), f.up.x[i]);
-  }
-  f.hidden = combine(f.residual, project(DOWN, f.product), 1);
-  f.output = rms(FINAL_GAIN, f.hidden);
-  f.logits = project(HEAD, f.output);
+  complete_frame(&f);
   return f;
 }
 
@@ -313,15 +319,18 @@ static void emit(FILE *f, const Trace *t) {
   for (i = 0; i < t->n; i++) {
     const Sample *s = t->samples+i;
     fprintf(f, "%s{\"name\":\"%s\",", i ? "," : "", s->name);
-    if (s->group == INPUT || s->group == LABEL || s->group == PIECE_ID ||
+    if (s->group == INPUT || s->group == LABEL || s->group == PIECE_ID || s->group == VOTES ||
         s->group == LENGTH_ID || s->group == COMPLETION_ID)
       fprintf(f, "\"kind\":\"%s\",\"size\":%u,\"rank\":%u}",
               s->group == INPUT ? "axis" : "class", s->group == LENGTH_ID ? 3 :
-              s->group == COMPLETION_ID ? 192 : s->group == LABEL ? 2 : 8,
+              s->group == COMPLETION_ID ? 192 : s->group == LABEL ? 2 :
+              s->group == VOTES ? 16 : 8,
               (unsigned)s->value.x[0]);
     else {
       fputs("\"bits\":16,\"scale\":11,\"shape\":[", f);
       if (s->group == MATRIX) fprintf(f, "%u,4", s->width / 4);
+      else if (s->group == COLUMN_A) fputs("4,1", f);
+      else if (s->group == ROW_B) fputs("1,4", f);
       else if (s->width) fprintf(f, "%u", s->width);
       fputs("],\"raw\":[", f);
       for (j = 0; j < (s->width ? s->width : 1); j++)
@@ -645,8 +654,174 @@ static void s7_traces(const char *selection) {
   require(!selection, "unknown S7 trace");
 }
 
+/* Independent closed-form gradients. The only link with the checked
+ * programs is the common coefficient specification and the output trace. */
+static unsigned loss_clips;
+
+static double logistic(double z) { return 1.0 / (1.0 + exp(-z)); }
+
+static void learning_knots(void) {
+  unsigned i, t;
+  for (t = 0; t < 2; t++) {
+    for (i = 0; i < 32; i++) {
+      double z = ((int)i - 26) / 16.0;
+      printf("%s%d", i ? ", " : "", (int)nearbyint(UNIT*(t ? logistic(z) : log1p(exp(z)))));
+    }
+    putchar('\n');
+  }
+}
+
+static double probe_loss(const Frame *data, Vector w, Vector *grad) {
+  unsigned i;
+  double loss[4];
+  *grad = (Vector){{0}};
+  for (i = 0; i < 4; i++) {
+    double sign = i < 2 ? -1 : 1;
+    double z = sign*dot(w, data[i].hidden), slope;
+    int clipped = z < -26.0/16 || z > 5.0/16;
+    if (grid) {
+      loss_clips += clipped;
+      z = clamp(floor(16*z), -26, 5) / 16;
+    }
+    loss[i] = round_fx(log1p(exp(z)));
+    slope = grid && clipped ? 0 : round_fx(round_fx(logistic(z)) / 4);
+    *grad = combine(*grad, scaled(data[i].hidden, sign*slope), 1);
+  }
+  return round_fx(sum4(loss) / 4);
+}
+
+static double representation_loss(const Frame *data, Vector target, Vector a, Vector b,
+                                  Vector *da, Vector *db) {
+  double errors[4];
+  unsigned i, j;
+  *da = *db = (Vector){{0}};
+  for (i = 0; i < 4; i++) {
+    const Frame *f = data+i;
+    double z = dot(a, f->context);
+    Vector aim = i < 2 ? combine(f->residual, target, 1) : f->residual;
+    Vector e = combine(combine(f->residual, scaled(b, z), 1), aim, -1);
+    errors[i] = dot(e, e);
+    /* Two edges into each square, each with upstream sensitivity 1/8. */
+    for (j = 0; j < 4; j++) e.x[j] = 2*round_fx(e.x[j] / 8);
+    *db = combine(*db, scaled(e, z), 1);
+    *da = combine(*da, scaled(f->context, dot(e, b)), 1);
+  }
+  return round_fx(sum4(errors) / 8);
+}
+
+static void training_trace(Trace *t, int use_grid) {
+  Vector w = {{0}}, a = {{0.5,0.5,-0.5,0.5}}, b = {{0}}, delta, dw, da, db;
+  Vector p = {{0}}, q = {{0}}, probability = {{0}}, after = {{0}}, votes = {{0}}, adapted = {{0}};
+  Vector residuals[4], first_gradient = {{0}}, first_adapter = {{0}};
+  Frame past, data[4];
+  unsigned i, step;
+  grid = use_grid;
+  saturated = exp_clips = norm_clips = loss_clips = 0;
+  past = forward(1, NULL);
+  for (i = 0; i < 4; i++) {
+    data[i] = forward(3+i, &past);
+    residuals[i] = data[i].residual;
+  }
+  delta = scaled(combine(mean(residuals, 2), mean(residuals+2, 2), -1), 0.25);
+  for (step = 0; step <= 4; step++) {
+    p.x[step] = probe_loss(data, w, &dw);
+    q.x[step] = representation_loss(data, delta, a, b, &da, &db);
+    if (!step) {
+      first_gradient = dw;
+      first_adapter = db;
+    }
+    if (step < 4) {
+      w = combine(w, scaled(dw, 0.5), -1);
+      a = combine(a, da, -1);
+      b = combine(b, db, -1);
+    }
+  }
+  record(t, "probeLosses", PROBE_LOSS, 5, p);
+  record(t, "firstProbeGradient", PROBES, 4, first_gradient);
+  record(t, "probeWeights", PROBES, 4, w);
+  record(t, "targetShift", BLOCK, 4, delta);
+  record(t, "representationLosses", REPRESENTATION_LOSS, 5, q);
+  record(t, "firstBGradient", BLOCK, 4, first_adapter);
+  record(t, "adapterA", COLUMN_A, 4, a);
+  record(t, "adapterB", ROW_B, 4, b);
+  for (i = 0; i < 4; i++) {
+    Frame *f = data+i;
+    Vector change = scaled(b, dot(a, f->context));
+    Vector residual = combine(f->residual, change, 1);
+    Frame changed = {0};
+    double score = dot(w, f->hidden), adjusted;
+    changed.residual = residual;
+    complete_frame(&changed);
+    adjusted = dot(w, changed.hidden);
+    probability.x[i] = softmax(0, score).x[1];
+    after.x[i] = softmax(0, adjusted).x[1];
+    if (score > 0) votes.x[0] += 1u << i;
+    if (adjusted > 0) adapted.x[0] += 1u << i;
+    if (!i) {
+      record(t, "redContext", BLOCK, 4, f->context);
+      record(t, "redUpdate", BLOCK, 4, change);
+      record(t, "adaptedRed", BLOCK, 4, changed.hidden);
+      record(t, "adaptedLogits", LOGITS, 8, changed.logits);
+    }
+  }
+  record(t, "probabilities", PROBABILITY, 4, probability);
+  record(t, "predictions", VOTES, 1, votes);
+  record(t, "adaptedProbabilities", PROBABILITY, 4, after);
+  record(t, "adaptedPredictions", VOTES, 1, adapted);
+}
+
+static void check_training(void) {
+  Trace fixed = {0}, exact = {0};
+  unsigned i, j, lanes = 0, outside = 0;
+  double peak = 0, losses = 0, representation = 0, prediction = 0;
+  training_trace(&exact, 0);
+  training_trace(&fixed, 1);
+  recorded(&fixed, "examples/train.run.json");
+  require(fixed.n == exact.n && fixed.n == 16, "training trace length");
+  for (i = 0; i < fixed.n; i++) {
+    Sample *a = fixed.samples+i, *b = exact.samples+i;
+    require(a->group == b->group && a->width == b->width && !strcmp(a->name, b->name),
+            "training trace order and types");
+    if (a->group == VOTES) {
+      require(a->value.x[0] == 3 && b->value.x[0] == 3, "classification on four examples");
+      continue;
+    }
+    for (j = 0; j < a->width; j++) {
+      double x = a->value.x[j], y = b->value.x[j], error = fabs(x-y);
+      require(isfinite(x) && isfinite(y), "finite training observation");
+      outside += y < LOW || y > HIGH;
+      lanes++;
+      if (a->group == PROBE_LOSS || a->group == REPRESENTATION_LOSS) {
+        if (j) require(x < a->value.x[j-1] && y < b->value.x[j-1], "descent");
+        if (a->group == PROBE_LOSS) losses = fmax(losses, error);
+        else representation = fmax(representation, error);
+      } else if (a->group == PROBABILITY) prediction = fmax(prediction, error);
+      else peak = fmax(peak, error);
+    }
+  }
+  printf("s8 training: lanes=%u probe_loss=%.12g representation_loss=%.12g "
+         "probability=%.12g other=%.12g saturated=%u outside=%u "
+         "loss_clips=%u exp_clips=%u norm_clips=%u\n",
+         lanes, losses, representation, prediction, peak, saturated, outside, loss_clips,
+         exp_clips, norm_clips);
+  require(lanes == 62, "training lane count");
+  require(!saturated && !outside && !loss_clips && !exp_clips && !norm_clips,
+          "training range");
+  require(losses < 0.035 && representation < 0.002 && prediction < 0.01 && peak < 0.03,
+          "training reference errors");
+}
+
 int main(int argc, char **argv) {
   Trace fixed = {0}, exact = {0};
+  if (argc == 2 && !strcmp(argv[1], "--knots")) {
+    learning_knots();
+    return fflush(stdout) || ferror(stdout);
+  }
+  if (argc == 2 && !strcmp(argv[1], "--training")) {
+    training_trace(&fixed, 1);
+    emit(stdout, &fixed);
+    return fflush(stdout) || ferror(stdout);
+  }
   saturated = exp_clips = norm_clips = 0;
   experiment(&fixed, 1);
   if (argc == 2 && !strcmp(argv[1], "--fixtures")) fixtures(&fixed);
@@ -654,7 +829,7 @@ int main(int argc, char **argv) {
   else if (argc == 2 && !strcmp(argv[1], "--pairs")) all_pairs(1);
   else if (argc == 3 && !strcmp(argv[1], "--s7")) s7_traces(argv[2]);
   else {
-    require(argc == 1, "usage: reference [--record | --fixtures | --pairs | --s7 GROUP]");
+    require(argc == 1, "usage: reference [--record | --fixtures | --pairs | --s7 GROUP | --knots | --training]");
     experiment(&exact, 0);
     recorded(&fixed, "test/s6/forward.run.json");
     compare(&fixed, &exact);
@@ -662,6 +837,7 @@ int main(int argc, char **argv) {
     stress();
     all_pairs(0);
     s7_traces(NULL);
+    check_training();
   }
   return fflush(stdout) || ferror(stdout) ? 1 : 0;
 }

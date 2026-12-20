@@ -157,7 +157,8 @@ checked prefix. Formatting requires only the source file.
 ## Augmented GGUF
 
 Run from the repository root with fresh output paths. The three modes
-package the same entry when given the same ordered selection.
+below package the same entry when given the same ordered selection.
+[LoRA adapters](#lora-adapters) additionally bind a destination matrix.
 
 ```text
 build/langc --gguf build/llama.gguf --prelude prelude/llama.tl --prelude prelude/control.tl compile examples/control.tl build/overlay.gguf direction
@@ -186,7 +187,7 @@ All encoded integers are little endian. These keys appear in order.
 | Key | GGUF type | Value |
 | --- | --- | --- |
 | `tiller.version` | UINT32 | 1 |
-| `tiller.mode` | STRING | `overlay`, `bundle` or `controlvector` |
+| `tiller.mode` | STRING | `overlay`, `bundle`, `controlvector` or `adapter` |
 | `tiller.base.sha3_256` | STRING | Digest of the entire original GGUF |
 | `tiller.program.root` | STRING | Digest of the IR payload |
 | `tiller.program.ir` | ARRAY of UINT8 | Ordered entry graph |
@@ -194,7 +195,8 @@ All encoded integers are little endian. These keys appear in order.
 | `tiller.entry.inputs` | ARRAY of STRING | Empty for closed S7 entries |
 | `tiller.entry.outputs` | ARRAY of STRING | One description per observation |
 
-The IR starts with ASCII `TIR1`, a u32 output count, then one u32
+For overlay, bundle and control, the IR starts with ASCII `TIR1`,
+a u32 output count, then one u32
 zero-based graph index and 64-byte [definition hash](STORE.md#what-is-hashed)
 per output. The rest is executable Tiller source, one compact declaration
 per LF-terminated line. Walk roots in request order and dependencies in
@@ -228,7 +230,8 @@ source or prelude. A failed check yields an empty trace. The
 
 Use a writable directory on a filesystem that supports POSIX hard links.
 The compiler writes a private temporary file beside the requested path,
-closes it, and creates the final name with `link`. An existing name is
+sets permissions from the caller's umask, calls `fsync`, closes the file
+and creates the final name with `link`. An existing name is
 never replaced. An interruption can leave a scratch file named
 `.tiller-XXXXXX` (or `_tiller-XXXXXX` for dot-prefixed destinations)
 with a random suffix. Until the link succeeds, the requested path stays
@@ -279,10 +282,77 @@ leaves slot zero empty and uses slots 1 through N-1, after the
 For N = 1, `direction.1` meets the loader convention and **there is no
 active external slot**. See the [separate measurements](RUN.md#control-measurements).
 
-The [LoRA loader](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-adapter.cpp#L205-L221)
-checks `general.type` = `adapter`, matching `general.architecture` and
-`adapter.type` = `lora`. It reads F32
-[`adapter.lora.alpha`](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-arch.cpp#L515-L516),
-pairs [`.lora_a` and `.lora_b`](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-adapter.cpp#L268-L293)
-and uses a [special embedding orientation](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-adapter.cpp#L363-L383).
-LoRA output belongs to S8.
+## LoRA adapters
+
+Use the trained pair from [the example](../examples/train.tl). The
+arguments after `--lora` are the target matrix name, source file,
+fresh destination, A binding and B binding, in that order.
+
+```text
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl --prelude prelude/train.tl compile --lora blk.0.attn_output.weight examples/train.tl build/trained.gguf adapterA adapterB
+build/langc --gguf build/llama.gguf run --artifact build/trained.gguf
+```
+
+This is a separate GGUF v3 adapter containing one pair, with 32-byte
+alignment. It leaves the model untouched. Replay checks the original
+base and returns the two Fx tensors. To observe the changed activations
+and logits, run [the training example](RUN.md#training-a-probe-and-an-adapter).
+The gate uses the Tiller reader and a C99 reference and needs no external
+inference service.
+
+The [pinned loader](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-adapter.cpp)
+looks up the full base name after removing `.lora_a` or `.lora_b`.
+Both factors must be present. S8 accepts a two-dimensional weight on
+a llama base. The [default ggml buffer](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/ggml/include/ggml.h)
+has 64 bytes, including the terminator. The [GGUF reader](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/ggml/src/gguf.cpp)
+rejects names that fill it. Limit the base name to 56 allowed bytes
+and exclude either factor suffix anywhere in it. The adapter appends
+the suffix after `.weight` when the base name ends in `.weight`.
+
+| [Metadata key](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-arch.cpp) | GGUF type | Value |
+| --- | --- | --- |
+| `general.type` | STRING | `adapter` |
+| `general.architecture` | STRING | `llama`, matching the base |
+| `adapter.type` | STRING | `lora` |
+| `adapter.lora.alpha` | FLOAT32 | Rank r |
+
+The [scale rule](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-adapter.h)
+multiplies the external strength by alpha divided by the first dimension
+of B for nonzero alpha. S8 therefore emits unit gain at strength one.
+Both tensors use exact F32 storage of their Fx lanes, A first, B at
+the next aligned offset. For a base with dimensions [m,n], the
+[application sites](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-graph.cpp)
+determine the orientation. The first axis varies fastest.
+
+| Target | A | B | Added component |
+| --- | --- | --- | --- |
+| Ordinary projection | [m,r] | [r,n] | For output j, sum B[k,j] times the dot of A[:,k] with the input |
+| Name ending in `token_embd.weight` | [r,n] | [r,m] | For token j and lane i, sum B[k,i] times A[k,j] |
+
+In both cases enforce equal inner rank, including the embedding branch.
+The training example uses [4,1] and [1,4]. The [orientation laws](../test/s8/adapter.tl)
+also exercise an ordinary [4,8] matrix and its embedding counterpart
+at rank two.
+
+The eight Tiller fields have the [version 1 layout](#version-1-fields).
+The adapter IR starts with `TLA1` and two output records in the usual
+format. After the records and before the source, insert a u64 byte
+count and the exact target bytes. This commits the destination matrix
+in the program root. The other modes still use `TIR1` unchanged.
+Regeneration verifies the complete adapter including descriptors, alpha,
+alignment, payloads and both derived names.
+
+`LORA_MODEL` indicates an unsupported architecture. `LORA_TARGET`
+indicates an invalid, absent or non-matrix target. `LORA_PAIR` requires
+two selected outputs, and `LORA_SHAPE` identifies non-matrix factors
+or incompatible dimensions. The ordinary observation errors apply first.
+The [artifact tests](../test/artifact.c) reopen the trained result and
+three rank-two results, compare every embedding row, apply the learned
+update independently, and exercise incorrect bases and altered files.
+
+With the [optional CPU client](RUN.md#separate-llamacpp-comparison)
+built against llama.cpp 1.1.0 and ggml 1.1.1, run
+`build/libcheck --adapter build/trained.gguf` on the example above.
+The ggml reader checks the three string fields, F32 alpha of one, both
+tensor names and dimensions and all eight coefficients. This file check
+starts no inference.

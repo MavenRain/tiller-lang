@@ -11,12 +11,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-enum { U8 = 0, U32 = 4, I32 = 5, STRING = 8, ARRAY = 9, FIELD_COUNT = 8 };
-static const char *const modes[] = {"overlay", "bundle", "controlvector"};
+enum { U8 = 0, U32 = 4, I32 = 5, FLOAT32 = 6, STRING = 8, ARRAY = 9, FIELD_COUNT = 8 };
+static const char *const modes[] = {"overlay", "bundle", "controlvector", "adapter"};
 
 typedef struct {
   int count;
   char **labels;
+  const char *target;
   const Value *values[TRACE_LIMIT];
 } Outputs;
 
@@ -164,12 +165,13 @@ static Buffer program_fields(Store *s, const Model *base, const Program *p, char
   sha3_256(base->source, base->length, s->model_hash);
   commit_weights(s, base, image->commitment);
   entry_graph(s, p, (size_t)out->count, names, &code, roots);
-  append_str(s, &ir, "TIR1");
+  append_str(s, &ir, mode == LORA_ADAPTER ? "TLA1" : "TIR1");
   put(s, &ir, out->count, 4);
   for (i = 0; i < out->count; i++) {
     put(s, &ir, roots[i]->id, 4);
     append_str(s, &ir, roots[i]->hash);
   }
+  if (mode == LORA_ADAPTER) string(s, &ir, out->target);
   append_bytes(s, &ir, code.data, code.size);
   sha3_256(ir.data, ir.size, image->root);
 
@@ -224,14 +226,25 @@ static Buffer bundle(Store *s, const Model *m, const Buffer *extra) {
 
 /* Every accepted Fx has at most 16 significant bits. A nonzero
  * numerator times 2^-scale is a normal binary32 with no rounding. */
-static uint32_t binary32(const Value *v) {
-  int raw = fx_raw(v->as.scalar.value);
-  unsigned scale = v->as.scalar.of->numeric->fx.scale;
+static uint32_t binary32(int raw, unsigned scale) {
   uint32_t x = (uint32_t)(raw < 0 ? -raw : raw);
   unsigned exponent = 127 + 23 - scale;
   if (!x) return 0;
   while (x < (1u << 23)) { x <<= 1; exponent--; }
   return (raw < 0 ? 0x80000000u : 0) | (exponent << 23) | (x & 0x7fffffu);
+}
+
+static void write_lanes(Store *s, Buffer *file, const Outputs *out) {
+  int i;
+  for (i = 0; i < out->count; i++) {
+    const Value *tensor = out->values[i];
+    unsigned j;
+    for (j = 0; j < tensor->as.suspended.op->n; j++) {
+      const Value *v = tensor->as.suspended.args[j];
+      put(s, file, binary32(fx_raw(v->as.scalar.value), v->as.scalar.of->numeric->fx.scale), 4);
+    }
+    pad(s, file, 32);
+  }
 }
 
 static void directions(Store *s, Buffer *file, const Model *base, const Outputs *out) {
@@ -262,24 +275,90 @@ static void directions(Store *s, Buffer *file, const Model *base, const Outputs 
     put(s, file, (unsigned)i*stride, 8);
   }
   pad(s, file, 32);
-  for (i = 0; i < out->count; i++) {
-    unsigned j;
-    for (j = 0; j < width; j++)
-      put(s, file, binary32(out->values[i]->as.suspended.args[j]), 4);
-    pad(s, file, 32);
+  write_lanes(s, file, out);
+}
+
+/* ggml's default 64-byte name buffer includes the terminator. The
+ * loader removes every occurrence of the factor suffix, so an embedded
+ * suffix would not round-trip to the requested model tensor. */
+#define TARGET_LIMIT 56u
+static int usable_target(const char *name, size_t n) {
+  return n <= TARGET_LIMIT && weight_name(name, n) &&
+         !strstr(name, ".lora_a") && !strstr(name, ".lora_b");
+}
+
+static const Shape *factor(Store *s, const Value *v) {
+  if (v->kind != SUSPENDED || v->as.suspended.op->q->numeric->shape.rank != 2)
+    fail_store(s, 1, "LORA_SHAPE", "an adapter factor is not a matrix",
+               "select two rank-two Fx tensors in A then B order");
+  return &v->as.suspended.op->q->numeric->shape;
+}
+
+static void adapter(Store *s, Buffer *file, const Model *base, const Outputs *out) {
+  static const char embedding[] = "token_embd.weight";
+  size_t n = strlen(out->target), suffix = sizeof(embedding)-1;
+  const Weight *w = gguf_find(base, out->target, n);
+  const Shape *a, *b;
+  unsigned i, offset = 0;
+  int lookup = n >= suffix && !strcmp(out->target+n-suffix, embedding);
+  if (!text_is(base, "general.architecture", "llama"))
+    fail_store(s, 1, "LORA_MODEL", "adapter requires a llama base",
+               "bind a model with general.architecture equal to llama");
+  if (!w || w->shape.rank != 2)
+    fail_store(s, 1, "LORA_TARGET", "base matrix is missing or not rank two",
+               "use the full name of an existing base matrix");
+  a = factor(s, out->values[0]);
+  b = factor(s, out->values[1]);
+  /* Ordinary B(Ax) versus B times a row gathered from A. In both
+   * paths B's contiguous dimension is the rank used by llama.cpp. */
+  if (lookup ? (a->dim[0] != b->dim[0] || a->dim[1] != w->shape.dim[1] ||
+                b->dim[1] != w->shape.dim[0])
+             : (a->dim[1] != b->dim[0] || a->dim[0] != w->shape.dim[0] ||
+                b->dim[1] != w->shape.dim[1]))
+    fail_store(s, 1, "LORA_SHAPE", "adapter factors do not match the target or rank",
+               lookup ? "use A[rank,vocabulary] and B[rank,width]"
+                      : "use A[input,rank] and B[rank,output]");
+  text_field(s, file, "general.type", "adapter");
+  text_field(s, file, "general.architecture", "llama");
+  text_field(s, file, "adapter.type", "lora");
+  key(s, file, "adapter.lora.alpha", FLOAT32);
+  put(s, file, binary32((int)b->dim[0], 0), 4);
+  for (i = 0; i < 2; i++) {
+    const Shape *d = i ? b : a;
+    char name[64];
+    snprintf(name, sizeof(name), "%s.lora_%c", out->target, i ? 'b' : 'a');
+    string(s, file, name);
+    put(s, file, 2, 4);
+    put(s, file, d->dim[0], 8);
+    put(s, file, d->dim[1], 8);
+    put(s, file, 0, 4);
+    put(s, file, offset, 8);
+    offset += (4u*d->count + 31u) & ~31u;
   }
+  pad(s, file, 32);
+  write_lanes(s, file, out);
 }
 
 static void encode(Store *s, Image *image, const Model *base, const Program *p,
                    char **names, const Outputs *out, ArtifactMode mode) {
-  Buffer extra = program_fields(s, base, p, names, out, mode, image);
+  Buffer extra;
   Buffer *file = &image->bytes;
+  if (mode == LORA_ADAPTER) {
+    if (out->count != 2)
+      fail_store(s, 1, "LORA_PAIR", "an adapter needs exactly two factors",
+                 "select A and B in that order");
+    if (!out->target || !usable_target(out->target, strlen(out->target)))
+      fail_store(s, 1, "LORA_TARGET", "invalid adapter target name",
+                 "use at most 56 weight name bytes without .lora_a or .lora_b");
+  }
+  extra = program_fields(s, base, p, names, out, mode, image);
   if (mode == BUNDLE) *file = bundle(s, base, &extra);
   else {
-    int steer = mode == CONTROL_VECTOR;
-    header(s, file, steer ? out->count : 0, FIELD_COUNT + (steer ? 3 : 0));
+    int steer = mode == CONTROL_VECTOR, lora = mode == LORA_ADAPTER;
+    header(s, file, steer || lora ? out->count : 0, FIELD_COUNT + (steer ? 3 : lora ? 4 : 0));
     append_bytes(s, file, extra.data, extra.size);
     if (steer) directions(s, file, base, out);
+    else if (lora) adapter(s, file, base, out);
     else pad(s, file, 32);
   }
   if (file->size > MODEL_LIMIT)
@@ -335,7 +414,7 @@ static void output_labels(Artifact *a) {
   }
 }
 
-static void recheck(Artifact *a, const Model *base) {
+static void recheck(Artifact *a, const Model *base, ArtifactMode mode) {
   Store *s = &a->scratch;
   const Metadata *f = gguf_field(&a->wire, "tiller.program.ir");
   const unsigned char *ir;
@@ -348,11 +427,22 @@ static void recheck(Artifact *a, const Model *base) {
   ir = f->value+12;
   size = f->length-12;
   sha3_256(ir, size, root);
-  if (!text_is(&a->wire, "tiller.program.root", root) || memcmp(ir, "TIR1", 4))
+  if (!text_is(&a->wire, "tiller.program.root", root) ||
+      memcmp(ir, mode == LORA_ADAPTER ? "TLA1" : "TIR1", 4))
     invalid(s);
   count = read_le(ir+4, 4);
   if (!count || count > TRACE_LIMIT) invalid(s);
   header = 8 + (size_t)count*68;
+  if (mode == LORA_ADAPTER) {
+    uint64_t n;
+    if (count != 2 || size < header+8) invalid(s);
+    n = read_le(ir+header, 8);
+    header += 8;
+    if (!n || n > TARGET_LIMIT || n > size-header) invalid(s);
+    a->out.target = copy_bytes(s, (const char *)ir+header, (size_t)n);
+    if (!usable_target(a->out.target, (size_t)n)) invalid(s);
+    header += (size_t)n;
+  }
   if (header >= size || size-header > SOURCE_CAP) invalid(s);
   a->out.count = (int)count;
   output_labels(a);
@@ -383,9 +473,10 @@ static void decode(Artifact *a, const Model *given, const char *path) {
   if (unsigned_field(&a->wire, "tiller.version") != 1) invalid(s);
   if (text_is(&a->wire, "tiller.mode", modes[BUNDLE])) mode = BUNDLE;
   else if (text_is(&a->wire, "tiller.mode", modes[CONTROL_VECTOR])) mode = CONTROL_VECTOR;
+  else if (text_is(&a->wire, "tiller.mode", modes[LORA_ADAPTER])) mode = LORA_ADAPTER;
   else if (!text_is(&a->wire, "tiller.mode", modes[OVERLAY])) invalid(s);
   base = resolve_base(a, mode, given, path);
-  recheck(a, base);
+  recheck(a, base, mode);
   /* This checks the complete IR, including root ordinals and definition
    * digests, canonical source, descriptions, padding and tensor bytes. */
   encode(s, &expected, base, &s->program, a->names, &a->out, mode);
@@ -491,12 +582,13 @@ static int build(Artifact *a, const Model *base, Program *p, ArtifactMode mode,
 }
 
 int compile_artifact(const Kernel *k, Program *p, ArtifactMode mode, const char *path,
-                     int count, char **names) {
+                     const char *target, int count, char **names) {
   Artifact a = {0};
   Outputs out = {0};
   int status;
   out.count = count;
   out.labels = names;
+  out.target = target;
   select_values(k, p, count, names, out.values);
   if (p->error.code) return 1;
   status = build(&a, k->model, p, mode, path, &out);

@@ -14,6 +14,7 @@ Fx fx_add(FxFormat fmt, Fx x, Fx y);
 Fx fx_sub(FxFormat fmt, Fx x, Fx y);
 Fx fx_neg(FxFormat fmt, Fx x);
 Fx fx_mul(FxFormat fmt, Fx x, Fx y);
+int fx_product_raw(FxFormat fmt, Fx x, Fx y); /* rounded before saturation */
 Fx fx_div(FxFormat fmt, Fx x, int divisor); /* checked nonzero integer */
 int fx_lt(Fx x, Fx y);
 int fx_eq(Fx x, Fx y);

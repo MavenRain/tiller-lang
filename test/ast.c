@@ -143,6 +143,30 @@ static void numeric_syntax(void) {
   free_program(&p);
 }
 
+static void gradient_syntax(void) {
+  Program p;
+  Definition *d;
+  Expr *e;
+  load(&p, "test/s8/analytic.tl");
+  check(!p.error.code && p.parsed == 19, "gradient declarations");
+  for (d = p.first; d && !spells(d->name, "reverse"); d = d->next) {}
+  check(d && d->value->kind == NUMERIC, "gradient term");
+  e = d->value;
+  check(e->as.numeric.form == GRAD && spells(e->at, "grad [V] f") &&
+        spells(e->as.numeric.source->at, "V") && spells(e->as.numeric.target->at, "f"),
+        "gradient domain and function");
+  free_program(&p);
+  load(&p, "test/s8/distinct.tl");
+  check(!p.error.code && p.parsed == 13, "paired lookup declarations");
+  for (d = p.first; d && !spells(d->name, "lookup"); d = d->next) {}
+  check(d && d->value->kind == NUMERIC, "paired lookup term");
+  e = d->value;
+  check(e->as.numeric.form == FX_LOOKUP_D && spells(e->at, "fxLookupD [Table] 0 1") &&
+        spells(e->as.numeric.source->at, "Table") && spells(e->as.numeric.literal, "0") &&
+        spells(e->as.numeric.step, "1"), "paired lookup type, origin and step");
+  free_program(&p);
+}
+
 int main(void) {
   Program p;
   Definition *d;
@@ -197,5 +221,6 @@ int main(void) {
   binders();
   finite_syntax();
   numeric_syntax();
+  gradient_syntax();
   return 0;
 }

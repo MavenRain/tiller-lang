@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":6,"typed":5,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"GRAD_TABLE","def":"bad","line":6,"col":35,"message":"differentiation requires paired constant tables","hint":"use fxLookupD with closed values and slopes of the same table type"}]}

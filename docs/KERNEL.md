@@ -413,6 +413,94 @@ spends fuel. Pending or failed comparisons never count as equality.
 The [negative case](../test/s7/distinct.tl) changes the right operand
 after a successful comparison with the same left operand.
 
+## Reverse-mode gradients
+
+For a checked function f from X to Y, `grad [X] f` has type
+`X -> Y -> X`. Both X and Y are computational tensors with the same
+signed Fx layout. At x and sensitivity s it computes a vector-Jacobian
+product, conventionally written J(x)^T s. Use Y itself for s, including
+every axis and the scale. For a scalar objective use a one-lane tensor
+and, when representable, seed it with the numerator 2^scale. An all-zero
+seed gives zero. See the [analytic laws](../test/s8/analytic.tl).
+
+### Accepted computations
+
+The [transformation](../src/grad.c) applies the function to a fresh
+tensor variable during checking. It works on the resulting open values.
+Beta reduction, projection, closed model reads and other closed
+computations have already run. The result must be the input itself or
+an explicit tensor of scalar expressions. The leaves are known scalars
+or projections of that input at known coordinates. Arithmetic admits
+addition, subtraction, multiplication, negation, maximum and division by
+an integer literal. A lookup on a varying argument needs two constant
+tables. This includes functions written using ordinary helpers, such as
+the [training prelude](../prelude/train.tl).
+
+A neutral function or another residual operation outside this list fails
+with `GRAD_BODY`. A dynamic gather fails with `GRAD_INDEX`. A plain
+`fxLookup` still depending on the input, or a pair whose entries do not
+all normalize to scalars, fails with `GRAD_TABLE`. Fully reduced constants
+need no derivative rule. A free scalar coefficient must be supplied
+before transformation or made a lane of the input. There is no general
+higher-order differentiation rule. Shape mistakes at a call, including
+a [flattened seed](../test/s8/seed.tl), use ordinary argument typing.
+
+### Local rules
+
+These are prescribed sensitivities of the fixed-point program. The
+finite input set has no intrinsic real derivative. Pass through the
+rounding step with multiplier one. If the **rounded** forward numerator
+would exceed either bound before clamping, suppress the contribution
+from that operation. Exact endpoints remain active. Apply this test
+before distributing the incoming sensitivity g. Products, divisions,
+negations and sums in the reverse pass use the ordinary layout, rounding
+and saturation again.
+
+| Forward expression | Contributions to the operands in order |
+| --- | --- |
+| x + y | g, g |
+| x - y | g, -g. Identical operands cancel before negation. |
+| -x | -g |
+| x times y | g times y, g times x |
+| x divided by d | g divided by the same signed nonzero literal d |
+| max(x,y) | g to the greater input, zero to the other. The left wins a tie. |
+| `fxLookupD` | g times the supplied slope for the argument. The tables are fixed. |
+
+The value table uses the same lower-knot and clamp rules as
+`fxLookup`. At an argument between the first and last knots, inclusive,
+use that same index in the slope table. Outside this closed interval
+the slope is zero, even just above the final sample. For a single knot
+only equality selects its slope. Slopes are Fx values per real input
+unit. They are supplied by the program. The kernel checks their type
+and constancy. The [training reference](../test/reference.c) independently
+computes the logistic samples and derivatives.
+
+### Order and sharing
+
+Walk output lanes in first-axis-fastest order. Visit operands left to
+right, entering each arithmetic node after its children. Repeated reads
+of one input coordinate share a lane. Intern identical computations
+with the same static parameters and operands, including both tables.
+Visit and comparison caches use exact identity or checked equality.
+[Different slopes](../test/s8/distinct.tl) remain distinguishable.
+
+Order only the nodes reachable after reduction. In particular, an
+[earlier cancelled occurrence](../test/s8/order.tl) cannot move a later
+live use forward. Accumulate seeds in output order, then visit the live
+nodes in reverse postorder, emitting the left contribution first. An accumulation is a
+saturating Fx sum. The node propagates its total once. This matters for
+[ties during division](../test/s8/edges.tl), [self-subtraction](../test/s8/cancel.tl)
+and [repeated output coordinates](../test/s8/axes.tl). Unused inputs
+receive zero. The returned closure contains ordinary projections, sums
+and local sensitivity operations. Each specialization supplies the primal
+operands and the incoming sensitivity again. No runtime tape, floating
+computation or stored checking verdict is required for replay.
+
+The temporary graph and closures use the file arena. Construction,
+comparison, traversal and specialization spend the same bounded fuel as
+the rest of the kernel. There is no separate evaluator for training.
+See the [independent error checks](RUN.md#training-measurements).
+
 ## Bounds and progress
 
 The checker allows 200,000 units per definition and at most 384 active

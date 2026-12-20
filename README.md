@@ -2,12 +2,15 @@
 
 tiller is a language in development for Representation Engineering on GGUF models. Its design calls for a total, univalent, cubical kernel, an augmented GGUF target and hash-based zero-knowledge proofs of execution.
 
-**S7 steers a tiny llama and compiles checked observations into GGUF.**
+**S8 trains a logistic probe and a rank-one adapter on a tiny llama.**
 Start with the [reading example](examples/read.tl) for the forward pass,
 mean difference, PCA and linear probes. Then [change the activation](examples/control.tl),
 [decode up to two pieces](docs/RUN.md#greedy-generation) or
 [compile an overlay, bundle or control vector](docs/GGUF.md#augmented-gguf).
-Gradient training, LoRA output and execution proofs remain future work.
+Use [reverse-mode gradients](docs/KERNEL.md#reverse-mode-gradients) to
+[train on four labelled inputs](examples/train.tl) and
+[write a LoRA adapter](docs/GGUF.md#lora-adapters). Execution proofs
+remain future work.
 
 For finite data, start with a [Boolean product](test/s3/boolean.tl), a [bounded history](test/s3/suffix.tl), a [table](test/s3/table.tl) or the [defined twisted interval](test/s3/tw2.tl). See the [kernel guide](docs/KERNEL.md) for the rules and the [plan](docs/PLAN.md) for model and proof tooling.
 
@@ -15,7 +18,7 @@ For finite data, start with a [Boolean product](test/s3/boolean.tl), a [bounded 
 
 | Use tiller when | Use something else when |
 |-----------------|-------------------------|
-| You want to check a small GGUF forward pass, probe hidden states or steer the residual | You need a production model loader, adapter training or a full tokenizer |
+| You want to check a small GGUF forward pass, train a probe or adapt a representation | You need a production model loader, large-scale training or a full tokenizer |
 | You need reproducible fixed point outputs that can be checked against an independent reference | You need an execution proof today, random sampling or bit-for-bit agreement with IEEE float results |
 | The program must never fail at run time: shapes, tensor names and bounds are checked at compile time | You need unbounded loops or general recursion |
 | Agents edit the code: definitions are keyed by hash, a rename is constant time, and `langc check --json` gives fix hints | You need a general-purpose scripting language (use errand-lang) |
@@ -65,6 +68,22 @@ The overlay contains a closed graph and pins the exact base file. Use
 `compile --bundle` to carry the model in the output and omit `--gguf`
 when replaying it. See [compatibility and error measurements](docs/RUN.md#control-measurements).
 
+## Try training
+
+The probe learns to separate red and gold from blue and ink. A separate
+representation loss trains two factors for the attention output matrix.
+Use a new output path for the adapter.
+
+```text
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl --prelude prelude/train.tl run examples/train.tl probeLosses predictions representationLosses adaptedPredictions
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl --prelude prelude/train.tl compile --lora blk.0.attn_output.weight examples/train.tl build/trained.gguf adapterA adapterB
+build/langc --gguf build/llama.gguf run --artifact build/trained.gguf
+```
+
+The two loss numerators fall from 1420 to 767 and from 117 to 8 at
+scale 11. Both prediction records have rank 3. Replay returns the
+learned factors. See [training and error measurements](docs/RUN.md#training-a-probe-and-an-adapter).
+
 ## Layout
 
 | Path | Contents |
@@ -72,10 +91,11 @@ when replaying it. See [compatibility and error measurements](docs/RUN.md#contro
 | `src/` | CLI, lexer, parser, AST, formatter, type checker, evaluator, GGUF compiler, executor and store |
 | `prelude/llama.tl` | Fixed point tensor operations, one llama block and readers |
 | `prelude/control.tl` | Activation control, projection, ablation, weight orthogonalisation and greedy generation |
+| `prelude/train.tl` | Logistic probe, representation targets and bounded LoRRA steps |
 | `docs/RUN.md` | Traces, reading methods, steering, greedy generation and error measurements |
 | `test/` | Tiller fixtures, expected outputs and C test drivers |
 | `docs/SYNTAX.md` | Grammar, formatting rules and diagnostics |
-| `docs/GGUF.md` | Binding, encodings, overlays, bundles and control vectors |
+| `docs/GGUF.md` | Binding, encodings, overlays, bundles, control vectors and LoRA adapters |
 | `docs/STORE.md` | Commands, model snapshots, resolved identities, type reuse and rollback |
 | `docs/KERNEL.md` | Judgments, equality, finite faces, Kan operations and limits |
 | `docs/USER-ASK.md` | The requirements, verbatim |

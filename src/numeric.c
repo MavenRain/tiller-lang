@@ -70,7 +70,7 @@ static Quotient *scalar_type(Kernel *k, Binding *env, Expr *e) {
   return q;
 }
 
-static Value *scalar(Kernel *k, Quotient *q, Fx value) {
+Value *fx_scalar(Kernel *k, Quotient *q, Fx value) {
   Value *v = node(k, SCALAR);
   v->as.scalar.of = q;
   v->as.scalar.value = value;
@@ -179,7 +179,7 @@ static Term arithmetic(Kernel *k, Binding *env, Expr *e) {
     if (!integer(k, literal, &n) || !fits(q, n))
       refuse(k, literal.start, "FX_LITERAL", "invalid fixed point literal",
              "write a canonical signed numerator in the declared range");
-    return (Term){q->type, scalar(k, q, fx_from(n))};
+    return (Term){q->type, fx_scalar(k, q, fx_from(n))};
   }
   op = operation(k, form, q, (form == FX_NEG || form == FX_DIV) ? 1 : 2);
   op->domains = storage(k, op->n * sizeof(Quotient *));
@@ -203,7 +203,8 @@ static Term arithmetic(Kernel *k, Binding *env, Expr *e) {
 
 static Term lookup(Kernel *k, Binding *env, Expr *e) {
   Quotient *q = finite_type(k, env, e->as.numeric.source);
-  Operation *op = operation(k, FX_LOOKUP, q, 2);
+  NumericForm form = e->as.numeric.form;
+  Operation *op = operation(k, form, q, form == FX_LOOKUP_D ? 3 : 2);
   int step = 0;
   if (q->depth != 1 || q->count != 1 || !q->labels[0].input ||
       !has_form(q->labels[0].answer, FX_TYPE) ||
@@ -213,15 +214,26 @@ static Term lookup(Kernel *k, Binding *env, Expr *e) {
     refuse(k, e->at.start, "FX_TABLE", "expected a finite table of fixed point answers",
            "use a depth-one cocell with one indexed Fx test and a positive step");
   op->step = (unsigned)step;
-  op->domains = storage(k, 2 * sizeof(Quotient *));
+  op->domains = storage(k, op->n * sizeof(Quotient *));
   op->domains[0] = q;
-  op->domains[1] = q->labels[0].answer;
+  if (form == FX_LOOKUP_D) op->domains[1] = q;
+  op->domains[op->n-1] = q->labels[0].answer;
   op->projection = storage(k, sizeof(Operation));
   op->projection->kind = OBSERVE;
   op->projection->q = q;
   op->projection->n = 2;
   op->projection->length = 1;
-  return function(k, op, op->domains[1]);
+  return function(k, op, q->labels[0].answer);
+}
+
+Operation *tensor_projection(Kernel *k, Quotient *q) {
+  Shape *s = &q->numeric->shape;
+  Operation *op = operation(k, TENSOR_AT, q, s->rank + 1);
+  unsigned i;
+  op->domains = storage(k, op->n * sizeof(Quotient *));
+  op->domains[0] = q;
+  for (i = 0; i < s->rank; i++) op->domains[i+1] = axis(k, s->dim[i]);
+  return op;
 }
 
 static Term tensor(Kernel *k, Binding *env, Expr *e) {
@@ -235,13 +247,8 @@ static Term tensor(Kernel *k, Binding *env, Expr *e) {
   if (!has_form(q, TENSOR_TYPE) || !t->element)
     refuse(k, source->at.start, "TENSOR_TYPE", "expected a tensor of fixed point values",
            "use a Tensor with an Fx element type");
-  if (e->as.numeric.form == TENSOR_AT) {
-    op = operation(k, TENSOR_AT, q, t->shape.rank + 1);
-    op->domains = storage(k, op->n * sizeof(Quotient *));
-    op->domains[0] = q;
-    for (i = 0; i < t->shape.rank; i++) op->domains[i+1] = axis(k, t->shape.dim[i]);
-    return function(k, op, t->element);
-  }
+  if (e->as.numeric.form == TENSOR_AT)
+    return function(k, tensor_projection(k, q), t->element);
   op = operation(k, TENSOR_LITERAL, q, t->shape.count);
   args = storage(k, op->n * sizeof(Value *));
   c = e->as.numeric.entries;
@@ -330,7 +337,8 @@ Term numeric_term(Kernel *k, Binding *env, Expr *e, Value *want) {
     case FX_TYPE: return layout(k, e);
     case FX_LITERAL: case FX_ADD: case FX_SUB: case FX_NEG: case FX_MUL:
     case FX_DIV: case FX_MAX: case FX_LT: case FX_EQ: return arithmetic(k, env, e);
-    case FX_LOOKUP: return lookup(k, env, e);
+    case FX_LOOKUP: case FX_LOOKUP_D: return lookup(k, env, e);
+    case GRAD: return gradient(k, env, e);
     case AXIS_TYPE: case COORD: return coordinate(k, e);
     case TENSOR_TYPE: return tensor_type(k, env, e);
     case TENSOR_LITERAL: case TENSOR_AT: return tensor(k, env, e);
@@ -346,23 +354,27 @@ static Value *decoded(Kernel *k, Quotient *q, const Weight *w) {
   Value **values = storage(k, op->n * sizeof(Value *));
   unsigned i;
   for (i = 0; i < op->n; i++)
-    values[i] = scalar(k, element, gguf_value(w, i, element->numeric->fx));
+    values[i] = fx_scalar(k, element, gguf_value(w, i, element->numeric->fx));
   return compute_data(k, op, values);
+}
+
+Value *sample_table(Kernel *k, Operation *op, Value *table, unsigned index) {
+  Value **query = storage(k, 2 * sizeof(Value *));
+  query[0] = table;
+  query[1] = point(k, op->q->labels[0].input, index);
+  return compute_data(k, op->projection, query);
 }
 
 static Value *lookup_value(Kernel *k, Operation *op, Value **args) {
   Label *l = op->q->labels;
-  Value **query;
+  Value *arg = args[op->n-1];
   int delta;
   unsigned index;
-  if (args[1]->kind != SCALAR) return NULL;
-  delta = fx_raw(args[1]->as.scalar.value) - op->literal;
+  if (arg->kind != SCALAR) return NULL;
+  delta = fx_raw(arg->as.scalar.value) - op->literal;
   index = delta <= 0 ? 0 : (unsigned)delta / op->step;
   if (index >= l->width) index = l->width - 1;
-  query = storage(k, 2 * sizeof(Value *));
-  query[0] = args[0];
-  query[1] = point(k, l->input, index);
-  return compute_data(k, op->projection, query);
+  return sample_table(k, op, args[0], index);
 }
 
 static Value *coordinate_value(Operation *op, Value **args) {
@@ -388,7 +400,8 @@ Value *compute_numeric(Kernel *k, Operation *op, Value **args) {
   if (op->form == TENSOR_AT) return coordinate_value(op, args);
   if (op->form == DEQUANT)
     return args[0]->kind == STORED ? decoded(k, op->other, args[0]->as.weight) : NULL;
-  if (op->form == FX_LOOKUP) return lookup_value(k, op, args);
+  if (op->form == FX_LOOKUP || op->form == FX_LOOKUP_D) return lookup_value(k, op, args);
+  if (op->form == GRAD) return pullback(k, op, args);
   /* A signed lane is in range already. Adding zero on either side and
    * subtracting zero cannot round or saturate, even on open inputs. */
   if (op->form == FX_ADD || op->form == FX_SUB) {
@@ -403,7 +416,7 @@ Value *compute_numeric(Kernel *k, Operation *op, Value **args) {
     if (args[1]->kind == SCALAR && !fx_raw(args[1]->as.scalar.value)) return args[1];
   }
   if (op->n == 2 && args[0] == args[1]) {
-    if (op->form == FX_SUB) return scalar(k, q, fx_from(0));
+    if (op->form == FX_SUB) return fx_scalar(k, q, fx_from(0));
     if (op->form == FX_LT || op->form == FX_EQ)
       return point(k, op->other, op->form == FX_EQ);
     if (op->form == FX_MAX) return args[0];
@@ -415,15 +428,15 @@ Value *compute_numeric(Kernel *k, Operation *op, Value **args) {
   if (args[0]->kind != SCALAR) return NULL;
   x = args[0]->as.scalar.value;
   fmt = q->numeric->fx;
-  if (op->form == FX_NEG) return scalar(k, q, fx_neg(fmt, x));
-  if (op->form == FX_DIV) return scalar(k, q, fx_div(fmt, x, op->literal));
+  if (op->form == FX_NEG) return fx_scalar(k, q, fx_neg(fmt, x));
+  if (op->form == FX_DIV) return fx_scalar(k, q, fx_div(fmt, x, op->literal));
   if (args[1]->kind != SCALAR) return NULL;
   y = args[1]->as.scalar.value;
   switch (op->form) {
-    case FX_ADD: return scalar(k, q, fx_add(fmt, x, y));
-    case FX_SUB: return scalar(k, q, fx_sub(fmt, x, y));
-    case FX_MUL: return scalar(k, q, fx_mul(fmt, x, y));
-    case FX_MAX: return scalar(k, q, fx_max(x, y));
+    case FX_ADD: return fx_scalar(k, q, fx_add(fmt, x, y));
+    case FX_SUB: return fx_scalar(k, q, fx_sub(fmt, x, y));
+    case FX_MUL: return fx_scalar(k, q, fx_mul(fmt, x, y));
+    case FX_MAX: return fx_scalar(k, q, fx_max(x, y));
     case FX_LT: return point(k, op->other, fx_lt(x, y));
     case FX_EQ: return point(k, op->other, fx_eq(x, y));
     default: return NULL;

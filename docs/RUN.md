@@ -119,8 +119,7 @@ states after the block, before final normalization.
 * For either direction, the threshold is its dot with the population
   mean. Predict positive exactly when the score exceeds the threshold.
   Ties are negative. Both probes classify all four training examples
-  correctly. This is an in-sample check. Training a logistic model is
-  part of S8.
+  correctly. This is an in-sample check. See [logistic training](#training-a-probe-and-an-adapter).
 
 See the [edge laws](../test/s6/limits.tl) and
 [table laws](../test/s6/tables.tl) for repeated samples, tied variances,
@@ -289,3 +288,94 @@ The optional CPU comparison above gives the same errors on the
 `build/libcheck --control build/vector.gguf` verifies metadata and
 each stored F32 through ggml. The one-block fixture has no active
 llama.cpp vector slot. Tiller performs the interventions measured here.
+
+## Training a probe and an adapter
+
+Use the S6 llama library followed by [train.tl](../prelude/train.tl).
+The [example](../examples/train.tl) performs four explicit steps for each
+objective on the frozen `begin red`, `begin gold`, `begin blue` and
+`begin ink` pairs, in that order. Every arithmetic result uses
+`Fx [16, 11]`. Divide the signed numerators below by 2048.
+
+```text
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl --prelude prelude/train.tl check --json examples/train.tl
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl --prelude prelude/train.tl run examples/train.tl probeLosses probeWeights probabilities predictions
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl --prelude prelude/train.tl run examples/train.tl targetShift representationLosses adapterA adapterB redUpdate adaptedRed adaptedLogits adaptedProbabilities adaptedPredictions
+```
+
+| Objective | Initial | Step 1 | Step 2 | Step 3 | Step 4 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Logistic cross entropy | 1420 | 1166 | 996 | 860 | 767 |
+| Half mean squared representation distance | 117 | 64 | 34 | 17 | 8 |
+
+**Logistic probe.** Start the four weights at zero with no bias. Use
+the hidden states after the block. For label y in {+1,-1} and score
+w dot h, form z = -y times the score. Average softplus(z) over the four
+examples. The 32 knots are spaced by 1/16 from -26/16 through 5/16.
+`fxLookupD` reads log(1 + exp(z)) and supplies the sigmoid as its local
+slope at the same lower knot. The [lookup rule](KERNEL.md#local-rules)
+clamps the value and gives zero slope beyond the endpoints. This is a
+specified approximation to logistic training. Use `build/reference --knots` to print the C99 sample numerators. Each step subtracts half
+the gradient of the one-lane loss seeded with one. Final weights are
+[1303, 670, -525, 512].
+
+**LoRRA.** Adapt `blk.0.attn_output.weight`. Let c denote the attention
+context, r the frozen residual after the attention projection and
+before the FFN, and d one quarter of the positive mean residual minus
+one quarter of the negative mean residual. Compute the mean difference
+first, then scale it. Here d is [784, 397, -308, 306]. The positive
+targets are r + d and the negative targets are r. The changed
+representation is r + B times (A dot c). Minimize the sum of the four
+squared Euclidean distances to the targets divided by eight. This loss
+uses neither classification scores nor probe parameters.
+
+Pack A and B into one eight-lane input for a simultaneous gradient.
+Start A at [1/2, 1/2, -1/2, 1/2] in real units and B at zero so the first
+forward pass is unchanged. Subtract the gradient with step size one.
+The final [4,1] and [1,4] factors have numerators [1102, 1098, -1080,
+1120] and [754, 383, -296, 293]. For red the change is [584, 297,
+-229, 227]. Resume with `finish` at the modified residual before reading
+the new hidden state and logits. See [adapter output](GGUF.md#lora-adapters).
+
+| Last piece | Label | Probability before adaptation | Probability after adaptation | Both predictions |
+| --- | --- | ---: | ---: | --- |
+| red | positive | 1475 | 1584 | positive |
+| gold | positive | 1445 | 1559 | positive |
+| blue | negative | 724 | 736 | negative |
+| ink | negative | 687 | 671 | negative |
+
+Both probability columns use the trained probe and the second mass of
+`softmax2 zero score`. A positive vote requires score strictly above zero.
+The `Votes` record has rank 3 of 16 in both cases, with red in the low
+bit. These are four in-sample decisions with no claim about held-out data.
+
+### Training measurements
+
+The [independent C99 gradient check](../test/gradient.c) contracts the
+analytic Jacobian of a two-input polynomial with a non-unit matrix seed.
+For a [second objective](../test/s8/finite.tl), xy + x²/2 - y/3, it checks
+the rounded loss, the adjoints and all four perturbed losses at scale 8.
+The maximum gradient discrepancy is 0.00234985351562 against the analytic
+derivative and 0.00311279296875 against central differences on the grid
+with step 1/8. The bounds are 0.003 and 0.005 respectively.
+
+The [independent reference](../test/reference.c) uses explicit gradients
+of the two training objectives. The grid calculation must match the
+[16 recorded observations](../examples/train.run.json) exactly, including
+all 62 numerical lanes and both class ranks. It also trains in binary64
+with direct log, exp and sigmoid evaluations. No arithmetic saturated,
+no lookup clamped and no comparison value fell outside the layout.
+
+| Group | Maximum absolute error | Gate bound |
+| --- | ---: | ---: |
+| Probe loss | 0.0133192529969 | 0.035 |
+| Representation loss | 0.000243235341528 | 0.002 |
+| Probabilities | 0.00311792571625 | 0.01 |
+| Remaining numerical observations | 0.00923037184879 | 0.03 |
+
+`build/reference --training` prints the grid trace. Separately, applying
+the recovered F32 factors to the red context in binary64 gives maximum
+error 0.000176098197699 against the rounded update, below 0.001. Every
+stored factor lane is exact. The [adapter tests](../test/artifact.c)
+also reproduce the update on the fixed grid and compare the ordinary
+and embedding layouts at rank two.

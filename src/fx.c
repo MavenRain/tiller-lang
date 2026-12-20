@@ -40,8 +40,12 @@ Fx fx_neg(FxFormat fmt, Fx x) {
   return clamp(fmt, -fx_raw(x));
 }
 
+int fx_product_raw(FxFormat fmt, Fx x, Fx y) {
+  return rounded(fx_raw(x) * fx_raw(y), 1u << fmt.scale);
+}
+
 Fx fx_mul(FxFormat fmt, Fx x, Fx y) {
-  return clamp(fmt, rounded(fx_raw(x) * fx_raw(y), 1u << fmt.scale));
+  return clamp(fmt, fx_product_raw(fmt, x, y));
 }
 
 Fx fx_div(FxFormat fmt, Fx x, int divisor) {

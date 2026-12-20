@@ -392,7 +392,7 @@ static int numeric_head(Parser look, NumericForm *form) {
     {"fxLt", FX_LT}, {"fxEq", FX_EQ}, {"fxLookup", FX_LOOKUP},
     {"Axis", AXIS_TYPE}, {"coord", COORD}, {"Tensor", TENSOR_TYPE},
     {"tensor", TENSOR_LITERAL}, {"tensorAt", TENSOR_AT}, {"weights", WEIGHTS},
-    {"dequant", DEQUANT}
+    {"dequant", DEQUANT}, {"fxLookupD", FX_LOOKUP_D}, {"grad", GRAD}
   };
   Span word = look.tok.at;
   size_t i, n = word.end - word.start.offset;
@@ -459,7 +459,8 @@ static Expr *numeric(Parser *s, unsigned depth, NumericForm form) {
       }
     }
     if (!expect(s, TOK_RS, "expected ]", "close the numeric parameters")) return NULL;
-    if (form == FX_LITERAL || form == FX_DIV || form == FX_LOOKUP || form == COORD) {
+    if (form == FX_LITERAL || form == FX_DIV || form == FX_LOOKUP ||
+        form == FX_LOOKUP_D || form == COORD) {
       e->as.numeric.literal = s->tok.at;
       /* Preserve an identifier as a nonliteral for the division diagnostic.
        * A name is never evaluated to decide whether a divisor is admissible. */
@@ -468,11 +469,12 @@ static Expr *numeric(Parser *s, unsigned depth, NumericForm form) {
         unexpected(s, "expected an integer literal", "write a signed decimal integer");
         return NULL;
       }
-      if (form == FX_LOOKUP && !number(s, &e->as.numeric.step)) return NULL;
+      if ((form == FX_LOOKUP || form == FX_LOOKUP_D) && !number(s, &e->as.numeric.step))
+        return NULL;
     } else if (form == TENSOR_TYPE && s->tok.kind == TOK_STRING) {
       e->as.numeric.literal = s->tok.at;
       advance(s);
-    } else if (form == TENSOR_TYPE || form == DEQUANT) {
+    } else if (form == TENSOR_TYPE || form == DEQUANT || form == GRAD) {
       e->as.numeric.target = atom(s, depth);
       if (!e->as.numeric.target) return NULL;
     } else if (form == TENSOR_LITERAL && !entries(s, depth, &e->as.numeric.entries))
