@@ -1,0 +1,201 @@
+# Running a tiny llama and reading its hidden state
+
+Run these commands from the repository root after `make check`. They use
+the 2,752-byte [llama fixture](GGUF.md#tiny-llama-model). No model
+download, database or model service is needed.
+
+```text
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl check --json examples/read.tl
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl run examples/read.tl prompt hidden prediction
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl run examples/read.tl direction threshold score vote
+```
+
+The [example](../examples/read.tl) captures the state for the prompt
+`begin gray`. Its law checks that applying the output head to that capture
+gives the full forward result. The example also reads the state with a
+linear probe. The score is 2076/2048, above the threshold of 661/2048, so
+the vote has rank 1. Change the piece in `prompt` and run it again.
+
+## Source executor
+
+```text
+langc [--gguf MODEL] [--prelude LIB] run FILE NAME [NAME ...]
+```
+
+The [executor](../src/run.c) reads the checked values of 1 to 64 named
+declarations, in request order. The input is Tiller source. A prelude is
+ordinary Tiller source placed before the file, with a separating LF if
+needed. Together they have the [same limits](KERNEL.md#bounds-and-progress)
+as one program. Counts and diagnostic lines refer to this combined
+source. The formatter still takes each file separately. The store accepts
+the prelude and the example in two ordinary [adds](STORE.md#running-the-llama-example).
+
+The kernel evaluates the whole program, including every law. No path is
+trusted just because the caller did not request it. The executor checks
+all named observations before writing any of them. It prints one JSON
+line with schema `tiller-run-v1`, an `ok` flag, a `trace` array and
+`diagnostics`. Each sample includes its name.
+
+| Observation | Fields |
+| --- | --- |
+| Fixed point scalar | `bits`, `scale`, empty `shape` and one signed numerator in `raw` |
+| Fixed point tensor | Same fields, one to four dimensions and first-axis-fastest numerators |
+| Coordinate or enumerated finite value | `kind` of `axis` or `class`, carrier `size` and zero-based `rank` |
+
+Interpret each numerator as `raw / 2^scale`. A model error, a failed
+proof or an invalid observation produces an empty trace. For a missing or
+unsupported name the diagnostic includes its one-based `observation`
+position in the request. Use a projection
+to select a record field or `dequant` to select a stored weight's numeric
+values. See [diagnostics](SYNTAX.md#checks-and-refusals). A write fault
+can interrupt output. Require exit 0 and a complete line.
+
+S6 executes checked source. The trace records requested observations.
+Compilation to an augmented GGUF, execution of a compiled graph and proof
+traces are later [plan](PLAN.md) items. `circuit_rows` stays zero.
+
+## The forward pass
+
+The [prelude](../prelude/llama.tl) uses `Fx [16, 11]` for all computational
+lanes. Each primitive rounds ties to even and saturates as specified by
+the [kernel](KERNEL.md#scaling-and-arithmetic). Dot products sum adjacent
+pairs, combine the pairs, then combine the two halves for width eight.
+Changing that order can change saturated results.
+
+1. Map a whole vocabulary piece to its token coordinate. Read a column
+   of the embedding matrix. The fixture takes one or two pieces directly.
+2. Apply RMSNorm with epsilon 1/2048 and learned gains. Compute query, key
+   and value projections. At position zero, rotation is identity and the
+   sole attention weight is one. At position one rotate successive pairs
+   of query and key lanes by 1 and 0.01 radians, respectively. Use the
+   fixed sine and cosine numerators (1723, 1107) and (20, 2048).
+3. Divide each query-key dot by the literal 2, the square root of the
+   head width. Subtract the greater score before the exponential. Mix
+   values by the resulting two weights. Project and add the residual.
+4. Normalize, compute SiLU(gate) times up lane by lane, project down and
+   add the second residual. `initial` and `capture` expose this state
+   for the first and second positions. `logits` applies final RMSNorm and
+   the separate output head. `forward` composes `capture` and `logits`.
+
+The exponential uses 17 knots from -4 to 0 in quarters, with a local
+cubic using the remainder above the lower knot. The input clamps first.
+The reciprocal of a softmax sum in [1, 2] starts at 1/2 and takes four
+steps `y * (2 - x*y)`. Each mass rounds independently. SiLU multiplies
+its input by the second mass of softmax applied to zero and the input.
+
+Inverse square root clamps the argument from below at 1/64. Two 32-entry
+tables give midpoint seeds on [0, 1/2) and [1/2, 16), with respective
+strides 1/64 and 1/2 and origin zero. Four steps compute
+`y * (1.5 - ((x*y)*y)/2)`. Every division in the guest uses a nonzero
+literal. All these functions are finite Tiller code.
+
+## Reading the labelled set
+
+```text
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl run test/s6/forward.tl redMass redHidden redLogits alternateLogits
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl run test/s6/forward.tl delta stepOne axis scores pcScores accuracy pcAccuracy
+```
+
+The [fixture](../test/s6/forward.tl) uses `begin` followed by each of
+`red`, `gold`, `blue`, `ink` in that order. It also checks `gray red`
+to distinguish the effect of a previous token. Read the four labelled
+states after the block, before final normalization.
+
+* Mean difference subtracts the mean of the last two states from the
+  mean of the first two. The numerator vector is [3169, 1610, -1264, 1246].
+* PCA centers all four states on their population mean and starts with
+  the positive basis vector of greatest variance. The lowest index wins
+  ties. For each of five iterations, average `d * dot(d, v)` over centered
+  states d. This applies the population covariance to v. Return zero
+  for squared length below 1/64, otherwise scale by the inverse square
+  root. Flip the final vector only for a negative projection on the
+  initial basis. The result is [1639, 820, -649, 644]. A constant cloud
+  returns zero. This bounded estimate can miss a dominant direction
+  orthogonal to the seed. It gives no general convergence guarantee.
+* For either direction, the threshold is its dot with the population
+  mean. Predict positive exactly when the score exceeds the threshold.
+  Ties are negative. Both probes classify all four training examples
+  correctly. This is an in-sample check. Training a logistic model is
+  part of S8.
+
+See the [edge laws](../test/s6/limits.tl) and
+[table laws](../test/s6/tables.tl) for repeated samples, tied variances,
+zero activations and open probe thresholds.
+
+### Means at the limits of the layout
+
+To take the mean of four values without saturating the sum, split each
+value into a midpoint and a remainder. A four-entry table supplies one
+quarter of the midpoint, choosing from -3, -1, 1 and 3. The midpoints
+are therefore -12, -4, 4 and 12. Each remainder lies in [-4, 4), so
+their sum fits in the layout. Divide that sum by four and add the four
+midpoint shares. Their sum is an even number of numerator ticks, so this
+preserves round-to-nearest ties-to-even. For two samples, repeat each
+twice. The [range laws](../test/s6/range.tl) check a constant cloud at
+the signed limits, small contrasts between large samples, and ties
+across the table boundaries. The C reference sums directly in binary64
+and rounds the mean once.
+
+## Error measurement
+
+The [recorded trace](../test/s6/forward.run.json) contains 58 observations.
+The [all-pairs trace](../test/s6/pairs.run.json) records the second-position
+logits for all 64 ordered pairs, including the special tokens. Row
+`p13` uses token 1 followed by token 3. The [CLI gate](../test/gate.c)
+requires exact bytes for both traces, including all shapes, layouts,
+numerators, token ranks and labels.
+
+The [C99 oracle](../test/reference.c) shares only the
+[coefficient specification](../test/coefficients.h) with the writer. It
+does its own indexing and arithmetic, with no Tiller headers or library
+calls. One run rounds each primitive back onto the fixed grid using
+binary64 and independently computes the knot values. It must reproduce
+both files exactly. A second run uses binary64 with direct exponentials,
+square roots, rotations and division, retaining the same five PCA steps
+and seed policy. The metric is maximum absolute difference per scalar
+lane after dividing the integer numerator by 2048. The gate also clips
+each comparison value to [-16, 32767/2048] and measures again.
+
+| Observation group | Lanes | Measured maximum | Gate requires less than |
+| --- | ---: | ---: | ---: |
+| Embeddings, attention and context | 44 | 0.000944549254 | 0.001 |
+| Residuals, MLP, hidden and final normalized states | 60 | 0.001490480373 | 0.002 |
+| Six logit vectors | 48 | 0.002354538255 | 0.003 |
+| Means and difference | 16 | 0.000708567059 | 0.001 |
+| Variances, seed, first and final powers | 16 | 0.000615418314 | 0.001 |
+| Probe scores, thresholds and accuracies | 12 | 0.001640539664 | 0.002 |
+| All two-token final logits | 512 | 0.003199929947 | 0.004 |
+
+The six input ranks and eight probe decisions agree exactly. Neither
+forward set had any saturated arithmetic, clamped table arguments or
+out-of-range comparison values. The maxima after clipping are identical.
+The [stress case](../test/s6/stress.tl) exercises three saturations in
+a dot product whose real value is 32. The raw result is 32767, with an
+error of 16.00048828125 before clipping and zero after clipping. Scores
+-16 and 0 force one exponential clamp and give mass numerators [37, 2011].
+
+### Separate llama.cpp comparison
+
+The [optional C client](../test/libcheck.c) used llama.cpp 1.1.0 and
+ggml 1.1.1, one CPU thread, F32 key and value caches, and no flash
+attention. It clears the cache for each prompt and passes explicit
+positions 0 and 1. The six logit vectors had maximum absolute error
+0.002354547381. All 512 second-position logits had maximum absolute
+error 0.003199994564. Both comparisons had zero clipped reference
+values. Only the logits were compared with llama.cpp. The bounds apply
+to this model, these inputs and the stated implementations.
+
+With matching headers and libraries installed, set the make variables
+`LLAMA_CFLAGS` and `LLAMA_LIBS` for their include and library paths.
+The optional target defaults to linking `-lllama -lggml`.
+
+```text
+make build/libcheck
+build/libcheck build/llama.gguf test/s6/forward.run.json
+build/libcheck build/llama.gguf test/s6/pairs.run.json --pairs
+```
+
+The normal gate only uses TinyCC and the local fixtures. To inspect the
+independent calculation, use `build/reference --fixtures` for numerators
+and seeds, `--record` for the labelled trace or `--pairs` for all pairs.
+None of these commands rewrites a golden file.

@@ -230,9 +230,23 @@ are trimmed. Empty programs without comments print zero bytes. Other output
 ends with one LF. Output that would exceed the input limit is refused before
 writing any source.
 
+## Prelude and execution
+
+S6 keeps the grammar unchanged. The optional `--prelude LIB` follows
+`--gguf MODEL` when both are present. For `check` and `run`, read LIB,
+append LF unless it is empty or already ends in LF, and read FILE into
+the same buffer. The combined input, including the separator, is bounded
+by 1 MiB. Locations and counts are for that buffer. All names obey
+ordinary declaration order and uniqueness. Format each source separately.
+
+`langc [--gguf MODEL] [--prelude LIB] run FILE NAME [NAME ...]` emits
+one [tiller-run-v1 line](RUN.md#source-executor). Observations are
+requested by name after checking the whole source. Selection does not
+change the program or the store.
+
 ## Checks and refusals
 
-`langc [--gguf MODEL] check --json FILE` writes one `tiller-check-v1` line. The `parsed`
+`langc [--gguf MODEL] [--prelude LIB] check --json FILE` writes one `tiller-check-v1` line. The `parsed`
 count includes complete definitions preceding a syntax error. A file with
 only whitespace or comments succeeds. Typing starts after a complete
 parse. The `typed` count records the successfully checked prefix and
@@ -274,6 +288,9 @@ otherwise. File errors without a source position use line and column zero.
 | 1 | `STORAGE_TYPE`, `WEIGHT_TYPE`, `WEIGHT_NAME`, `MODEL_REQUIRED` | Missing encoding, expected type, usable name or model |
 | 1 | `TENSOR_MISSING`, `WEIGHT_SHAPE`, `WEIGHT_ENCODING` | Name, shape or encoding mismatch at the bound tensor name |
 | 1 | `GGUF_FORMAT`, `GGUF_NONFINITE`, `UNSUPPORTED_GGML_TYPE` | Invalid model structure, nonfinite tensor data or unsupported encoding |
+| 1 | `RUN_COUNT` | Request from one through 64 observations |
+| 1 | `RUN_NAME` | A requested name has no top-level binding |
+| 1 | `RUN_OUTPUT` | The selected binding does not yield an observable scalar, tensor, axis or finite rank |
 | 1 | `FMT_DIFF` | Valid source needs formatting |
 | 2 | `IO`, `IO_SIZE`, `OOM` | File, size or allocation fault |
 

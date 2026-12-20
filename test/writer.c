@@ -152,6 +152,85 @@ unsigned char *budget_model(unsigned entries, int align_first, size_t *length) {
 }
 
 #ifdef TEST_BUILD
+#include "coefficients.h"
+
+static void binary32(Fixture *f, float x) {
+  uint32_t u;
+  if (sizeof(x) != sizeof(u)) abort();
+  memcpy(&u, &x, sizeof(u));
+  number(f, u, 4);
+}
+
+static void u32_key(Fixture *f, const char *name, unsigned value) {
+  key(f, name, 4);
+  number(f, value, 4);
+}
+
+static void vocab_array(Fixture *f, const char *name, unsigned type) {
+  key(f, name, 9);
+  number(f, type, 4);
+  number(f, 8, 8);
+}
+
+/* One causal block, one full-width head, no biases or tied weights. */
+static void llama_model(Fixture *f) {
+  static const char *vocab[] = {
+    "<unk>", "<s>", "</s>", "red", "gold", "blue", "ink", "gray"
+  };
+  unsigned i, j, offset = 0;
+  memset(f, 0, sizeof(*f));
+  memcpy(f->bytes, "GGUF", 4);
+  f->length = 4;
+  number(f, 3, 4);
+  number(f, MATRIX_COUNT, 8);
+  number(f, 21, 8);
+  key(f, "general.architecture", 8);
+  string(f, "llama");
+  key(f, "general.name", 8);
+  string(f, "Tiller S6");
+  u32_key(f, "general.file_type", 0);
+  u32_key(f, "llama.context_length", 2);
+  u32_key(f, "llama.embedding_length", 4);
+  u32_key(f, "llama.block_count", 1);
+  u32_key(f, "llama.feed_forward_length", 8);
+  u32_key(f, "llama.attention.head_count", 1);
+  u32_key(f, "llama.attention.head_count_kv", 1);
+  key(f, "llama.attention.layer_norm_rms_epsilon", 6);
+  binary32(f, 1.0f / 2048);
+  u32_key(f, "llama.rope.dimension_count", 4);
+  key(f, "llama.rope.freq_base", 6);
+  binary32(f, 10000.0f);
+  u32_key(f, "llama.vocab_size", 8);
+  key(f, "tokenizer.ggml.model", 8);
+  string(f, "llama");
+  vocab_array(f, "tokenizer.ggml.tokens", 8);
+  for (i = 0; i < 8; i++) string(f, vocab[i]);
+  vocab_array(f, "tokenizer.ggml.scores", 6);
+  for (i = 0; i < 8; i++) binary32(f, 0);
+  vocab_array(f, "tokenizer.ggml.token_type", 5);
+  for (i = 0; i < 8; i++) number(f, !i ? 2 : i < 3 ? 3 : 1, 4);
+  u32_key(f, "tokenizer.ggml.unknown_token_id", 0);
+  u32_key(f, "tokenizer.ggml.bos_token_id", 1);
+  u32_key(f, "tokenizer.ggml.eos_token_id", 2);
+  key(f, "tokenizer.ggml.add_bos_token", 7);
+  number(f, 1, 1);
+  for (i = 0; i < MATRIX_COUNT; i++) {
+    const Coefficients *c = coefficients + i;
+    descriptor(f, c->name, c->inputs, c->outputs, 0, offset);
+    offset += c->inputs * (c->outputs ? c->outputs : 1) * 4;
+    offset = (offset + 31u) & ~31u;
+  }
+  while (f->length % 32) number(f, 0, 1);
+  f->data = f->length;
+  for (i = 0; i < MATRIX_COUNT; i++) {
+    const Coefficients *c = coefficients + i;
+    if (i == HEAD) f->other = f->length;
+    for (j = 0; j < c->inputs * (c->outputs ? c->outputs : 1); j++)
+      binary32(f, c->ticks[j] / 64.0f);
+    while (f->length % 32) number(f, 0, 1);
+  }
+  if (f->length != f->data + offset) abort();
+}
 static void save_bytes(const unsigned char *bytes, size_t length, const char *path) {
   FILE *out = fopen(path, "wb");
   if (!out || fwrite(bytes, 1, length, out) != length || fclose(out)) {
@@ -186,6 +265,11 @@ int main(void) {
     save_bytes(bytes, length, TEST_BUILD "/metadata-limit.gguf");
     free(bytes);
   }
+  llama_model(&f);
+  save(&f, TEST_BUILD "/llama.gguf");
+  /* Change only the first vocabulary logit's first coefficient to +1. */
+  write_number(&f, f.other, 0x3f800000, 4);
+  save(&f, TEST_BUILD "/llama-edit.gguf");
   return 0;
 }
 #endif

@@ -5,7 +5,7 @@
 #include "gguf.h"
 #include <setjmp.h>
 
-/* Semantic objects are immutable after construction. A variable's identity
+/* Semantic contents are immutable. A memo is scratch. A variable's identity
  * is its address, never its spelling. A closure binds one fresh variable
  * in an open semantic body. */
 typedef struct Value Value;
@@ -34,7 +34,7 @@ struct Value {
     struct { Quotient *of; unsigned index; } point;
     struct { Quotient *of; Fx value; } scalar;
     const Weight *weight;
-    struct { Operation *op; Value **args; } suspended;
+    struct { Operation *op; Value **args; struct Specialization *memo; } suspended;
     struct { Value *domain, *var, *body; } bind;
     struct { Value *family, *start, *end; } path;
     struct { Value *fn, *arg, *path; } app;
@@ -48,6 +48,7 @@ struct Value {
 struct Assignment {
   Value *key, *value;
   Assignment *next;
+  uint64_t serial; /* unique closure environment, zero for face or case splits */
 };
 
 struct System {
@@ -81,6 +82,7 @@ struct Kernel {
   size_t slots;
   struct Block *blocks;
   unsigned fuel, depth, stamp, blocks_used;
+  uint64_t substitutions;
   jmp_buf stop;
 };
 

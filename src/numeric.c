@@ -389,12 +389,22 @@ Value *compute_numeric(Kernel *k, Operation *op, Value **args) {
   if (op->form == DEQUANT)
     return args[0]->kind == STORED ? decoded(k, op->other, args[0]->as.weight) : NULL;
   if (op->form == FX_LOOKUP) return lookup_value(k, op, args);
+  /* A product vanishes even if the other factor is a rigid gain.
+   * The signed zero has a unique representative at this layout. */
+  if (op->form == FX_MUL) {
+    if (args[0]->kind == SCALAR && !fx_raw(args[0]->as.scalar.value)) return args[0];
+    if (args[1]->kind == SCALAR && !fx_raw(args[1]->as.scalar.value)) return args[1];
+  }
   if (op->n == 2 && args[0] == args[1]) {
     if (op->form == FX_SUB) return scalar(k, q, fx_from(0));
     if (op->form == FX_LT || op->form == FX_EQ)
       return point(k, op->other, op->form == FX_EQ);
     if (op->form == FX_MAX) return args[0];
   }
+  /* Two evaluations of an open score can have distinct addresses. Check
+   * their operation and operands before deciding the comparison. */
+  if (op->form == FX_LT && args[0]->kind == SUSPENDED && args[1]->kind == SUSPENDED &&
+      same_data(k, args[0], args[1])) return point(k, op->other, 0);
   if (args[0]->kind != SCALAR) return NULL;
   x = args[0]->as.scalar.value;
   fmt = q->numeric->fx;

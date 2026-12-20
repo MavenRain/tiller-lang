@@ -8,7 +8,7 @@ A total, univalent, cubical language for Representation Engineering on GGUF mode
 
 ## Status
 
-S5 checks [fixed point arithmetic](test/s5/arithmetic.tl), [finite tables](test/s5/table.tl), [shaped tensors](test/s5/shape.tl) and [GGUF v3 weights](docs/GGUF.md). The [kernel](docs/KERNEL.md), [grammar](docs/SYNTAX.md) and [portable store](docs/STORE.md) describe the checked fragment. The S1 syntax files still use undefined names. The [plan](docs/PLAN.md) places the forward pass and executor in S6.
+S6 runs a [one-block llama prelude](prelude/llama.tl) on a [synthetic GGUF](docs/GGUF.md#tiny-llama-model). Start with the [editable example](examples/read.tl) and the [execution guide](docs/RUN.md) for mean difference, centered PCA and linear probes. The [kernel](docs/KERNEL.md), [grammar](docs/SYNTAX.md) and [portable store](docs/STORE.md) describe the checked fragment. The S1 fixtures still use undefined names. The [plan](docs/PLAN.md) places control and augmented GGUF output in S7.
 
 ## Commands
 
@@ -18,7 +18,8 @@ S5 checks [fixed point arithmetic](test/s5/arithmetic.tl), [finite tables](test/
 | `build/langc --version` | Prints the version |
 | `build/langc fmt FILE` | Writes canonical syntax to stdout |
 | `build/langc fmt --check FILE` | Exits 1 with `FMT_DIFF` if valid source needs formatting |
-| `build/langc [--gguf MODEL] check --json FILE` | One `tiller-check-v1` JSON line: `ok`, `counts` (`parsed`, `typed`, `laws_discharged`, `tests_passed`, `circuit_rows`), `diagnostics` (`code`, `def`, `line`, `col`, `message`, `hint`) |
+| `build/langc [--gguf MODEL] [--prelude LIB] check --json FILE` | One `tiller-check-v1` line with `ok`, `counts` and source diagnostics |
+| `build/langc [--gguf MODEL] [--prelude LIB] run FILE NAME [NAME ...]` | One `tiller-run-v1` line with up to 64 named observations in request order |
 | `build/langc [--db PATH] add FILE` | Resolve against the store and insert checked definitions |
 | `build/langc [--db PATH] affected FILE` | Check an update read-only and inspect its closure, proposed hashes and counters |
 | `build/langc [--db PATH] update FILE` | Commit all changes together after affected obligations pass |
@@ -29,6 +30,20 @@ S5 checks [fixed point arithmetic](test/s5/arithmetic.tl), [finite tables](test/
 Use `--gguf MODEL` before `--db PATH` on add, affected or update. A model-backed store saves the exact bytes. Preview a new model with affected. Export includes the current `model.gguf`. The default database is `tiller.db`. Use fresh paths for experiments. Store commands return one `tiller-store-v1` line. Standalone checks never load the database. Build with TinyCC and `unzip` for the [vendored source](vendor/README.md).
 
 Exit codes are 0 for success, 1 for a refusal and 2 for a file, resource or usage fault. Typing starts after parsing the file. Only checked definitions contribute to `typed`, and only their proofs with a path result contribute to `laws_discharged`.
+
+## Trying a reading
+
+```text
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl check --json examples/read.tl
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl run examples/read.tl hidden score threshold vote
+```
+
+`build/tiny.gguf` is the S5 decoder fixture. Use `build/llama.gguf` for S6.
+For `check` and `run`, prelude and stimulus are one source for the 1 MiB
+limit, locations and counters. Format them separately. To work in a
+database, [add the prelude first](docs/STORE.md#running-the-llama-example).
+The runner returns signed numerators, shape and scale, or a rank and size.
+Check exit status and `ok` before using any output.
 
 ## Rules for changes
 
@@ -42,6 +57,9 @@ Exit codes are 0 for success, 1 for a refusal and 2 for a file, resource or usag
 - Keep store regressions in `test/store.c`. Drive the CLI and reopen the database to check actual rows. Preserve alias identity, one-row rename, type-cache fallback, dry-run and rollback checks. Changes to canonical bytes or trusted judgments require a store compatibility decision.
 - Keep numeric layouts and tensor shapes in the types. Use integer arithmetic after decoding. Compare [float conversions](test/s5/floats.tl) and [Q8_0 blocks](test/s5/blocks.tl) at the complete typed result.
 - Preserve the independent references in `test/fx.c` and `test/gguf.c` and the C99 writer in `test/writer.c`. Record both the observed error and any saturation. A normal gate uses only the tiny synthetic model.
+
+- Keep the forward and reading functions in Tiller. Use integer arithmetic after weight decoding. Keep the [C99 reference](test/reference.c) independent of the evaluator. Compare the [labelled trace](test/s6/forward.run.json) and [all 64 token pairs](test/s6/pairs.run.json) byte for byte. Report forward error separately from storage error.
+- Preserve the open arithmetic and [substitution checks](test/s6/shared.tl). Keep `CHECK_FUEL`, the arena cap and the source limits in force. The normal gate requires no external inference library. The optional [llama.cpp measurement](docs/RUN.md#separate-llamacpp-comparison) runs locally.
 
 ## Funding
 

@@ -137,6 +137,44 @@ one ordinary law and three proofs. The update commits the same plan.
   Use a fresh directory and require a successful result before importing.
   Rename still changes just the indexed name row without reading weights.
 
+## Running the llama example
+
+S6 uses the S5 application ID, schema version 2, canonical tokens and
+type-cache verdicts. No new table, model column or migration is needed.
+The two new [open reductions](KERNEL.md#tables-and-open-evaluation) are
+valid equalities at every specialization of the earlier finite
+semantics. They preserve S5 judgments. Sharing affects the work needed
+to check a term. Nothing about the evaluator's temporary cache is
+serialized. A previously checked S5 definition keeps its identity.
+
+An S5 checker may refuse new proofs or exhaust its fuel on the prelude.
+Use S6 for a store containing S6 programs. To move back to an earlier
+checker, export and check in a fresh store with the intended binary.
+The existing version 1 upgrade rule remains in force.
+
+Use a fresh database and unused export path. Store operations resolve
+against preceding adds, so omit `--prelude` here.
+
+```text
+build/langc --gguf build/llama.gguf --db build/read.db add prelude/llama.tl
+build/langc --db build/read.db add test/s6/store.tl
+build/langc --gguf build/llama-edit.gguf --db build/read.db affected test/s0/empty.tl
+build/langc --gguf build/llama-edit.gguf --db build/read.db affected test/s6/revised.tl
+build/langc --gguf build/llama-edit.gguf --db build/read.db update test/s6/revised.tl
+build/langc --db build/read.db query history embeddingWeights
+build/langc --db build/read.db export build/read-view
+build/langc --gguf build/read-view/model.gguf run build/read-view/tiller.tl displayHead
+```
+
+The first preview intentionally refuses the old `headMatches` test.
+The [joint edit](../test/s6/revised.tl) changes its expected first
+numerator from -432 to 3718. The whole-file pin changes all twelve
+omitted direct bindings, including `embeddingWeights`, and reaches the
+callers of `forward`. The [store example](../test/s6/store.tl) also
+mentions a weight inside the type of `sameHead` and takes a path in
+a family indexed by the computed output. Both proofs run again. The
+old identities remain queryable. Only the new GGUF bytes are current.
+
 ## What is hashed
 
 An immutable declaration is a byte string in the following format.

@@ -320,12 +320,31 @@ Term data_term(Kernel *k, Binding *env, Expr *e) {
   return (Term){type, body};
 }
 
+/* A shared numeric node can occur in many lanes or repeated Newton
+ * steps. Retain only its most recent reduction. The serial identifies
+ * the whole substitution, including any binder renaming. Never keep a
+ * pointer to the stack environment. A hit still went through enter(). */
+struct Specialization {
+  uint64_t serial;
+  Value *result;
+};
+
 Value *specialize_data(Kernel *k, Value *v, Assignment *env) {
   Operation *op = v->as.suspended.op;
-  Value **args = storage(k, op->n * sizeof(Value *));
+  int share = op->kind == NUMERIC && env->serial != 0;
+  struct Specialization *memo = v->as.suspended.memo;
+  Value **args, *result;
   unsigned i;
+  if (share && memo && memo->serial == env->serial) return memo->result;
+  args = storage(k, op->n * sizeof(Value *));
   for (i = 0; i < op->n; i++) args[i] = substitute(k, v->as.suspended.args[i], env);
-  return compute_data(k, op, args);
+  result = compute_data(k, op, args);
+  if (share) {
+    memo = v->as.suspended.memo;
+    if (!memo) v->as.suspended.memo = memo = allocate(k);
+    *memo = (struct Specialization){env->serial, result};
+  }
+  return result;
 }
 
 int same_data(Kernel *k, Value *a, Value *b) {
@@ -439,7 +458,7 @@ int finite_cases(Kernel *k, Value *a, Value *b) {
   if (!atom.value) return 0;
   q = atom.type->as.finite;
   for (i = 0; i < q->size; i++) {
-    Assignment test = {atom.value, point(k, q, i), NULL};
+    Assignment test = {atom.value, point(k, q, i), NULL, 0};
     Value *left = substitute(k, a, &test);
     Value *right = substitute(k, b, &test);
     if (!convert(k, left, right)) return 0;

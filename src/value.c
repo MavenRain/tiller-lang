@@ -59,7 +59,7 @@ Value *lattice(Kernel *k, Kind kind, Value *left, Value *right) {
 }
 
 Value *instantiate(Kernel *k, Value *binder, Value *arg) {
-  Assignment a = {binder->as.bind.var, arg, NULL};
+  Assignment a = {binder->as.bind.var, arg, NULL, ++k->substitutions};
   return a.key ? substitute(k, binder->as.bind.body, &a) : binder->as.bind.body;
 }
 
@@ -92,7 +92,7 @@ static Value *under(Kernel *k, Value *v, Assignment *env) {
       }
       return v;
     case PRODUCT: case FUNCTION: {
-      Assignment inner = {v->as.bind.var, NULL, env};
+      Assignment inner = {v->as.bind.var, NULL, env, env->serial ? ++k->substitutions : 0};
       x = substitute(k, v->as.bind.domain, env);
       if (inner.key) inner.value = fresh(k);
       y = substitute(k, v->as.bind.body, inner.key ? &inner : env);

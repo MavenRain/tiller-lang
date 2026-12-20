@@ -12,7 +12,7 @@
 #define ONCE TEST_BUILD "/once.tl"
 #define SAMPLE TEST_BUILD "/sample.tl"
 
-static const char *current, *model;
+static const char *current, *model, *prelude;
 
 static void require(int ok, const char *what) {
   if (!ok) {
@@ -49,8 +49,15 @@ static void output(const char *path, const char *fragment) {
   fclose(f);
 }
 
-static void run(const char *verb, const char *flag, const char *file, int want,
-                const char *out, const char *diagnostic) {
+/* Name the verb after any --gguf or --prelude pair, as run() did. */
+static const char *verb_of(const char *const *args) {
+  int i = 1;
+  while (args[i] && args[i + 1] &&
+         (!strcmp(args[i], "--gguf") || !strcmp(args[i], "--prelude"))) i += 2;
+  return args[i] ? args[i] : "langc";
+}
+
+static void command(const char *const *args, int want, const char *out, const char *diagnostic) {
   int status;
   pid_t child = fork();
   require(child >= 0, "fork");
@@ -58,16 +65,33 @@ static void run(const char *verb, const char *flag, const char *file, int want,
     /* A read-only descriptor lets us exercise failed writes on POSIX. */
     if (!freopen(out ? out : "/dev/null", out ? "wb" : "rb", stdout) ||
         !freopen(ERR, "wb", stderr)) _exit(126);
-    if (model && !strcmp(verb, "check")) {
-      if (flag) execl(LANGC, "langc", "--gguf", model, verb, flag, file, (char *)NULL);
-      else execl(LANGC, "langc", "--gguf", model, verb, file, (char *)NULL);
-    } else if (flag) execl(LANGC, "langc", verb, flag, file, (char *)NULL);
-    else execl(LANGC, "langc", verb, file, (char *)NULL);
+    execv(LANGC, (char *const *)args);
     _exit(127);
   }
   require(waitpid(child, &status, 0) == child, "waitpid");
-  require(WIFEXITED(status) && WEXITSTATUS(status) == want, verb);
+  require(WIFEXITED(status) && WEXITSTATUS(status) == want, verb_of(args));
   output(ERR, diagnostic);
+}
+
+static void run(const char *verb, const char *flag, const char *file, int want,
+                const char *out, const char *diagnostic) {
+  const char *args[9] = {"langc"};
+  int n = 1;
+  if (!strcmp(verb, "check")) {
+    if (model) {
+      args[n++] = "--gguf";
+      args[n++] = model;
+    }
+    if (prelude) {
+      args[n++] = "--prelude";
+      args[n++] = prelude;
+    }
+  }
+  args[n++] = verb;
+  if (flag) args[n++] = flag;
+  args[n++] = file;
+  args[n] = NULL;
+  command(args, want, out, diagnostic);
 }
 
 /* Count successful declarations only after exact JSON comparison. An
@@ -98,8 +122,9 @@ static void record(int refused) {
 
 static void verify_totals(const char *group, unsigned ok, unsigned typed, unsigned laws,
                           unsigned tests, unsigned refused) {
-  printf("%s: %u files, %u successes, %u typed, %u laws, %u tests, %u refusals\n", group,
-         totals.ok + totals.refused, totals.ok, totals.typed, totals.laws, totals.tests, totals.refused);
+  printf("%s: %u files, %u successes, %u typed, %u laws, %u tests, %u refusal%s\n", group,
+         totals.ok + totals.refused, totals.ok, totals.typed, totals.laws, totals.tests,
+         totals.refused, totals.refused == 1 ? "" : "s");
   require(!fflush(stdout), "case totals");
   require(totals.ok == ok && totals.typed == typed && totals.laws == laws &&
           totals.tests == tests && totals.refused == refused, group);
@@ -166,6 +191,17 @@ static void boundaries(void) {
   require(fclose(f) == 0, SAMPLE);
   run("check", "--json", SAMPLE, 0, OUT, "");
   same(OUT, "test/s0/empty.expected");
+  prelude = SAMPLE;
+  run("check", "--json", "test/s0/empty.tl", 2, OUT, "IO_SIZE");
+  f = fopen(SAMPLE, "r+b");
+  require(f && !fseek(f, -1, SEEK_END) && fputc('\n', f) == '\n' && !fclose(f), SAMPLE);
+  run("check", "--json", "test/s0/empty.tl", 0, OUT, "");
+  same(OUT, "test/s0/empty.expected");
+  prelude = "test/s6/open.tl";
+  run("check", "--json", SAMPLE, 2, OUT, "IO_SIZE");
+  prelude = "test/s0/missing.tl";
+  run("check", "--json", "test/s0/empty.tl", 2, OUT, "IO 0:0");
+  prelude = NULL;
   f = fopen(SAMPLE, "ab");
   require(f != NULL, SAMPLE);
   fputc(' ', f);
@@ -467,6 +503,113 @@ static void numeric_cases(void) {
   model = NULL;
 }
 
+#define LLAMA TEST_BUILD "/llama.gguf"
+#define LIB "prelude/llama.tl"
+#define S6(name) CASE("test/s6/" name, "test/s6/" name ".tl", "")
+
+static void trace_cases(void) {
+  static const char *const names[] = {
+    "langc", "--gguf", LLAMA, "--prelude", LIB, "run", "test/s6/forward.tl",
+    "prefix", "redId", "goldId", "blueId", "inkId", "grayId",
+    "firstEmbedding", "firstNorm", "firstKey", "firstValue", "firstHidden", "firstLogits",
+    "redEmbedding", "redNorm", "redQuery", "redKey", "redValue", "redScores", "redMass",
+    "redContext", "redResidual", "redFfnNorm", "redGate", "redUp", "redProduct", "redOutput",
+    "redHidden", "redLogits", "goldHidden", "goldLogits", "blueHidden", "blueLogits",
+    "inkHidden", "inkLogits", "alternateHidden", "alternateLogits",
+    "positiveMean", "negativeMean", "delta", "center", "variance", "seed", "stepOne", "axis",
+    "scores", "cut", "redLabel", "goldLabel", "blueLabel", "inkLabel", "accuracy",
+    "pcScores", "pcCut", "redPC", "goldPC", "bluePC", "inkPC", "pcAccuracy", NULL
+  };
+  const char *shapes[] = {"langc", "run", "test/s5/shape.tl", "m", "cube", NULL};
+  const char *empty[] = {"langc", "run", "test/s0/empty.tl", "unknown", NULL};
+  const char *failed[] = {"langc", "run", "test/s6/unequal.tl", "distinct", NULL};
+  const char *encoded[] = {"langc", "--gguf", LLAMA, "run", LIB, "embeddingWeights", NULL};
+  const char *invalid[] = {"langc", "--gguf", TEST_BUILD "/truncated.gguf", "run", LIB, "one", NULL};
+  const char *many[69] = {"langc", "run", "test/s5/shape.tl"};
+  const char *pairs[72] = {"langc", "--gguf", LLAMA, "--prelude", LIB, "run", "test/s6/pairs.tl"};
+  char ids[64][4];
+  unsigned i;
+  current = "S6 execution";
+  command(names, 0, OUT, "");
+  same(OUT, "test/s6/forward.run.json");
+  for (i = 0; i < 64; i++) {
+    snprintf(ids[i], sizeof(ids[i]), "p%u%u", i / 8, i % 8);
+    pairs[7+i] = ids[i];
+  }
+  command(pairs, 0, OUT, "");
+  same(OUT, "test/s6/pairs.run.json");
+  command(shapes, 0, OUT, "");
+  output(OUT, "\"shape\":[2,3],\"raw\":[-1,1,2,3,4,-1]");
+  output(OUT, "\"shape\":[1,1,2,1],\"raw\":[-8,8]");
+  command(shapes, 2, NULL, "IO 0:0");
+  /* Validate the last name before publishing the first observation. */
+  shapes[4] = "project";
+  command(shapes, 1, OUT, "RUN_OUTPUT 12:5");
+  output(OUT, "\"trace\":[],\"diagnostics\":[{\"code\":\"RUN_OUTPUT\"");
+  output(OUT, "\"observation\":2");
+  shapes[4] = "missing";
+  command(shapes, 1, OUT, "RUN_NAME 0:0");
+  output(OUT, "\"trace\":[],\"diagnostics\":[{\"code\":\"RUN_NAME\"");
+  output(OUT, "\"observation\":2");
+  command(empty, 1, OUT, "RUN_NAME 0:0");
+  output(OUT, "\"observation\":1");
+  command(failed, 1, OUT, "PATH_BOUNDARY 6:128");
+  output(OUT, "\"trace\":[]");
+  command(encoded, 1, OUT, "RUN_OUTPUT");
+  command(invalid, 1, OUT, "GGUF_FORMAT");
+  output(OUT, "\"trace\":[]");
+  command(many, 1, OUT, "RUN_COUNT");
+  for (i = 3; i < 67; i++) many[i] = "m";
+  command(many, 0, OUT, "");
+  many[67] = "m";
+  command(many, 1, OUT, "RUN_COUNT");
+  output(OUT, "\"trace\":[]");
+}
+
+static void prelude_cases(void) {
+  S6("open");
+  S6("zero");
+  S6("shared");
+  CASE("test/s6/unequal", "test/s6/unequal.tl", "PATH_BOUNDARY 6:128");
+  model = LLAMA;
+  CASE("prelude/llama", LIB, "");
+  prelude = LIB;
+  S6("forward");
+  S6("pairs");
+  CASE("examples/read", "examples/read.tl", "");
+  S6("tables");
+  S6("limits");
+  S6("range");
+  S6("stress");
+  S6("store");
+  S6("revised");
+  verify_totals("s6", 13, 1697, 27, 25, 1);
+  model = TEST_BUILD "/llama-edit.gguf";
+  run("check", "--json", "test/s6/store.tl", 1, OUT, "PATH_BOUNDARY");
+  output(OUT, "\"def\":\"headMatches\"");
+  model = TEST_BUILD "/tiny.gguf";
+  run("check", "--json", "test/s6/forward.tl", 1, OUT, "TENSOR_MISSING");
+  output(OUT, "\"def\":\"embeddingWeights\"");
+  model = NULL;
+  run("check", "--json", "test/s6/forward.tl", 1, OUT, "MODEL_REQUIRED");
+  prelude = NULL;
+  /* Reuse a real comment without its LF as the complete prelude. */
+  {
+    char line[256], *lf;
+    FILE *src = fopen("test/s6/forward.tl", "rb"), *out = fopen(SAMPLE, "wb");
+    require(src && out && fgets(line, sizeof(line), src) && !fclose(src), "read comment");
+    lf = strchr(line, '\n');
+    require(lf && line[0] == '-' && line[1] == '-', "expected initial comment");
+    *lf = 0;
+    require(fputs(line, out) >= 0 && !fclose(out), "write comment");
+    prelude = SAMPLE;
+    run("check", "--json", "test/s6/zero.tl", 0, OUT, "");
+    same(OUT, "test/s6/zero.expected");
+    prelude = NULL;
+  }
+  trace_cases();
+}
+
 int main(void) {
   CASE("test/s1/laws", "test/s1/laws.tl", "NAME_UNKNOWN 2:16");
   CASE("test/s0/empty", "test/s0/empty.tl", "");
@@ -520,5 +663,8 @@ int main(void) {
   numeric_cases();
   verify_totals("s5", 15, 150, 37, 6, 61);
   puts("s5 gate: numeric, tensor and weight fixtures ok");
+  require(!fflush(stdout), "gate progress");
+  prelude_cases();
+  puts("s6 gate: forward trace, reading, limits and output refusals ok");
   return 0;
 }

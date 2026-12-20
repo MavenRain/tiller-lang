@@ -359,8 +359,41 @@ Application specializes those operands and retries the computation.
 Cases on a finite axis still use the shared fuel and depth budgets.
 No case split enumerates an unranked scalar, record or tensor. Syntactic
 diagonal reductions include x minus itself, strict comparison of x with
-itself, self-equality and maximum of equal arguments. Other open laws
-may remain undecided and fail conversion.
+itself, self-equality and maximum of equal arguments. S6 adds two
+reductions used in the [prelude](../prelude/llama.tl).
+
+* Multiplication by a known zero gives zero at the operand layout, even
+  when the other factor is an unknown gain. The exact product is zero,
+  which survives both rounding and saturation. See [both orders](../test/s6/zero.tl).
+* A strict comparison of two [matching suspended computations](../test/s6/open.tl)
+  gives the false class. This uses the same operation comparison as
+  conversion, including literal parameters, operand layouts and all
+  arguments. [Different coordinates](../test/s6/unequal.tl) still fail.
+  Other open laws may remain undecided and fail conversion.
+
+### Sharing a numeric computation
+
+Open operations can contain many references to a single operand. For
+example, each RMS gain uses the same reciprocal square root, and a
+Newton step uses its previous estimate three times. During one closure
+substitution, the evaluator can reuse the value already computed for the
+same numeric node in the same environment. Specialization is a function
+of these two inputs.
+
+Each closure application takes a fresh 64-bit serial. Extending the
+environment to rename a binder also takes a fresh serial. The counter
+belongs to the file kernel, including across definitions. The source
+and per-definition fuel caps bound the number of applications well
+below 2^64. The memo on a node holds at most the last serial and result.
+It never retains a stack address. A face or finite case split has no
+serial and never uses this cache. The existing stamp shortcut still
+drops substitutions for variables newer than the term.
+
+A hit spends entry fuel and checks depth like every other visit. A miss
+also pays for evaluating the arguments and allocating the result. The
+memo itself is arena storage. The [sharing laws](../test/s6/shared.tl)
+apply the same expression in different scopes with opposite inputs.
+This scratch state has no store encoding.
 
 ## Bounds and progress
 
@@ -383,7 +416,13 @@ A tensor has 1 through 4 axes and at most 1024 elements. A rankable
 axis can support ordinary enumeration as a parameter or state up to
 256 classes, subject to the other signature bounds. Each compact
 record still has at most 32 independent tests. Its depth is one.
-The numeric rules use the same arena, fuel and depth limits.
+The numeric rules use the same arena, fuel and depth limits. S6 retains
+all these limits. A prelude and input together are one file for this
+purpose. The largest model tensor in the [forward pass](RUN.md) has
+32 lanes. The 64 ordered pairs fit in one [checked program](../test/s6/pairs.tl).
+The C executor only reads concrete checked values and performs no
+additional substitution after checking. The output limit is 64 named
+observations.
 
 A syntax failure prevents typing the file. Otherwise the first failing
 definition leaves a checked prefix. Each completed definition counts

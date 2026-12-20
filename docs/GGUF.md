@@ -2,7 +2,8 @@
 
 `make check` builds a [C99 fixture writer](../test/writer.c) with TinyCC.
 It generates small local files under `build/`. These checks need no model
-download or running model service.
+download or running model service. See the [one-block llama fixture](#tiny-llama-model)
+for the forward pass.
 
 ```text
 build/langc --gguf build/tiny.gguf check --json test/s5/floats.tl
@@ -105,8 +106,43 @@ The gate also sweeps every finite binary16 and BF16 encoding at three
 layouts, samples each finite binary32 exponent with both signs and checks
 all signed quant codes at seven scales. Its 393,032 comparisons include
 the fixture table above. Structural checks include all truncated prefixes
-and single-field corruptions. These are decoder measurements. Comparing
-forward-pass results with llama.cpp remains future work.
+and single-field corruptions. For measurements after running a complete
+block, see [forward and reading error](RUN.md#error-measurement).
+
+## Tiny llama model
+
+S6 keeps `build/tiny.gguf` for the mixed-format decoder tests. It has no
+transformer block. The same [writer](../test/writer.c) also creates
+`build/llama.gguf` from [signed coefficients](../test/coefficients.h)
+in units of 1/64. The 12 tensors are F32, with all 236 coefficients
+exactly representable in `Fx [16, 11]`. The file has 32-byte alignment.
+These are synthetic weights for the [source executor](RUN.md).
+
+| Tensor names | Shape in GGUF order |
+| --- | --- |
+| `token_embd.weight`, `output.weight` | [4, 8] |
+| `blk.0.attn_norm.weight`, `blk.0.ffn_norm.weight`, `output_norm.weight` | [4] |
+| `blk.0.attn_q.weight`, `blk.0.attn_k.weight`, `blk.0.attn_v.weight`, `blk.0.attn_output.weight` | [4, 4] |
+| `blk.0.ffn_gate.weight`, `blk.0.ffn_up.weight` | [4, 8] |
+| `blk.0.ffn_down.weight` | [8, 4] |
+
+The metadata specifies llama, context 2, width 4, one block, one
+attention head and one KV head, FFN width 8, RMS epsilon 1/2048, four
+rotary dimensions and base 10000. The tokenizer metadata gives IDs 0
+through 7 to `<unk>`, `<s>`, `</s>`, `red`, `gold`, `blue`, `ink` and
+`gray`. The prelude maps these whole pieces to coordinates explicitly.
+It assumes these architecture parameters. The generic reader validates
+metadata structure, tensor names, encodings and shapes. It does not
+infer a matching program or tokenize arbitrary text.
+
+The [store test](../test/store.c) pins these entire files by SHA3-256.
+The edit changes only the first output weight, from -11/64 to +1.
+
+| File under build | Bytes | SHA3-256 |
+| --- | ---: | --- |
+| `tiny.gguf` | 836 | `cbea3f61c4a8986b0f5d67a27f163294d5b3ea68e24d812007473ebbe1a57a68` |
+| `llama.gguf` | 2752 | `b2bdf4519b640b00b0db21b1394a0aa2c45593029250abf9f1b06b5b5ad34e92` |
+| `llama-edit.gguf` | 2752 | `3fa49eb083fa8a154778df53a33540973ddbb8305af64c27e9fc8e3181034407` |
 
 ## Errors and progress
 

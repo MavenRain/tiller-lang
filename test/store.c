@@ -743,6 +743,97 @@ static void model_lifetime(void) {
   require(!remove(db), db);
 }
 
+#define LLAMA TEST_BUILD "/llama.gguf"
+#define EDIT TEST_BUILD "/llama-edit.gguf"
+#define PRELUDE TEST_ROOT "/prelude/llama.tl"
+
+/* Only output.weight changes. The file pin also reaches the eleven
+ * omitted bindings whose payload bytes are identical, including all
+ * ancestors of the forward pass and the weight in sameHead's type. */
+static void inference_store(void) {
+  char before[DIGEST_SIZE], old[DIGEST_SIZE], actual[DIGEST_SIZE];
+  char proposed[DIGEST_SIZE], old_type[DIGEST_SIZE], digest[DIGEST_SIZE];
+  /* Freeze the complete bytes, including metadata and padding. */
+  unchanged(TINY, "cbea3f61c4a8986b0f5d67a27f163294d5b3ea68e24d812007473ebbe1a57a68");
+  unchanged(LLAMA, "b2bdf4519b640b00b0db21b1394a0aa2c45593029250abf9f1b06b5b5ad34e92");
+  unchanged(EDIT, "3fa49eb083fa8a154778df53a33540973ddbb8305af64c27e9fc8e3181034407");
+  db = "inference.db";
+  external = LLAMA;
+  invoke(0, "add", PRELUDE, NULL);
+  CHECK("counts.affected", 144);
+  external = NULL;
+  invoke(0, "add", "test/s6/store.tl", NULL);
+  CHECK("counts.tests", 1);
+  CHECK("counts.proofs", 2);
+  hash_of("SELECT hash FROM names WHERE name='displayHead'", old);
+  hash_of("SELECT type_hash FROM defs JOIN names USING(hash) WHERE name='sameHead'", old_type);
+  checksum(LLAMA, digest);
+  hash_of("SELECT hash FROM model", actual);
+  require(!strcmp(actual, digest), "initial model digest");
+  external = EDIT;
+  rejected("affected", "test/s0/empty.tl", 1, "PATH_BOUNDARY", "headMatches");
+  rejected("update", "test/s0/empty.tl", 1, "PATH_BOUNDARY", "headMatches");
+  checksum(db, before);
+  invoke(0, "affected", "test/s6/revised.tl", NULL);
+  CHECK("dry_run", 1);
+  CHECK("counts.tests", 1);
+  CHECK("counts.proofs", 2);
+  scalar("SELECT count(*) FROM json_each(?1,'$.definitions') WHERE "
+         "value->>'name' IN ('embeddingWeights','attentionGain','queryWeights','keyWeights',"
+         "'valueWeights','mixWeights','ffnGain','gateWeights','upWeights','downWeights',"
+         "'outputGain','headWeights') AND value->>'action'='check'", 12);
+  scalar("SELECT (json_extract(?1,'$.counts.cache_hits') > 0) AND "
+         "(json_extract(?1,'$.counts.relinked') > 0)", 1);
+  hash_of("SELECT value->>'hash' FROM json_each(?1,'$.definitions') "
+          "WHERE value->>'name'='displayHead'", proposed);
+  require(strcmp(proposed, old) != 0, "inference caller changes");
+  unchanged(db, before);
+  invoke(0, "update", "test/s6/revised.tl", NULL);
+  CHECK("dry_run", 0);
+  CHECK("counts.tests", 1);
+  CHECK("counts.proofs", 2);
+  hash_of("SELECT hash FROM names WHERE name='displayHead'", actual);
+  require(!strcmp(actual, proposed), "preview predicts relinked caller");
+  hash_of("SELECT type_hash FROM defs JOIN names USING(hash) WHERE name='sameHead'", actual);
+  require(strcmp(actual, old_type) != 0, "head in type changes with model");
+  checksum(EDIT, digest);
+  scalar("SELECT count(*) FROM model", 1);
+  hash_of("SELECT hash FROM model", actual);
+  require(!strcmp(actual, digest), "new snapshot is current");
+  external = NULL;
+  QUERY("history", "embeddingWeights");
+  RESULTS(2);
+  QUERY("history", "onOutput");
+  RESULTS(2);
+  QUERY("history", "invRoot");
+  RESULTS(1);
+  QUERY("hash", old);
+  RESULTS(1);
+  invoke(0, "affected", "test/s6/revised.tl", NULL);
+  CHECK("counts.affected", 0);
+  audit_changes();
+  invoke(0, "rename", "headWeights", "outputMatrix");
+  scalar("SELECT count(*) FROM audit", 1);
+  verify_contents();
+  round_trip_model(EDIT);
+  require(!remove(db), db);
+
+  /* Exercise all of the reading laws again after import. */
+  db = "reading.db";
+  external = LLAMA;
+  invoke(0, "add", PRELUDE, NULL);
+  external = NULL;
+  invoke(0, "add", "test/s6/forward.tl", NULL);
+  CHECK("counts.tests", 4);
+  invoke(0, "add", "test/s6/limits.tl", NULL);
+  CHECK("counts.tests", 5);
+  invoke(0, "add", "test/s6/range.tl", NULL);
+  CHECK("counts.tests", 3);
+  verify_contents();
+  round_trip_model(LLAMA);
+  require(!remove(db), db);
+}
+
 static void legacy_store(void) {
   db = "legacy.db";
   ADD("ledger");
@@ -830,9 +921,11 @@ int main(void) {
   other_obligations();
   earlier();
   legacy_store();
+  inference_store();
   require(!remove("out") && !remove("err") && !remove("view") && !remove("copy"), "cleanup");
   require(!chdir(root) && !remove(dir), "remove test directory");
   puts("s4 store: queries, aliases, one-row rename, rollback, cache and round trips ok");
   puts("s5 store: model pin, reopen, rebind, rollback, round trips and S4 upgrade ok");
+  puts("s6 store: forward pass, model and type changes, rollback and reading export ok");
   return 0;
 }

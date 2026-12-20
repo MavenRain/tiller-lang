@@ -1,12 +1,19 @@
 /* tiller-lang CLI. Formatting needs only a successful parse. */
 #include "store.h"
+#include "run.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define LANGC_VERSION "0.5.0-s5"
+#define LANGC_VERSION "0.6.0-s6"
 
-typedef enum { CHECK, JSON, FMT, FMT_CHECK } Mode;
+typedef struct {
+  const char *model, *prelude;
+  int count;
+  char **names;
+} Inputs;
+
+typedef enum { CHECK, JSON, FMT, FMT_CHECK, RUN } Mode;
 typedef enum { ACCEPT = 0, REFUSE = 1, FAULT = 2 } Verdict;
 
 static void issue(Diagnostic *e, const char *code, const char *message, const char *hint) {
@@ -15,44 +22,71 @@ static void issue(Diagnostic *e, const char *code, const char *message, const ch
   e->hint = hint;
 }
 
-char *load_source(const char *file, Program *p) {
-  int failed;
-  size_t length;
+static void oversized(Program *p) {
+  issue(&p->error, "IO_SIZE", "the source file is larger than 1 MiB",
+        "split the program into smaller files");
+}
+
+static int read_part(const char *file, Program *p, char *source, size_t *length) {
   FILE *f = fopen(file, "rb");
-  char *source;
+  int failed;
+  size_t n;
   if (!f) {
     issue(&p->error, "IO", "cannot read the source file", "check the path");
-    return NULL;
+    return 0;
   }
-  source = malloc(SOURCE_CAP + 1);
+  n = fread(source + *length, 1, SOURCE_CAP + 1 - *length, f);
+  *length += n;
+  failed = ferror(f);
+  if (fclose(f) || failed)
+    issue(&p->error, "IO", "cannot read the source file", "check the path");
+  else if (*length > SOURCE_CAP) oversized(p);
+  return !p->error.code;
+}
+
+/* A prelude is a source prefix. The shared cap includes a separating LF
+ * when needed, so a trailing comment cannot swallow the first definition. */
+static char *load_program(const char *prelude, const char *file, Program *p) {
+  size_t length = 0;
+  char *source = malloc(SOURCE_CAP + 1);
   if (!source) {
-    fclose(f);
     issue(&p->error, "OOM", "cannot allocate source buffer", "free memory and retry");
     return NULL;
   }
-  length = fread(source, 1, SOURCE_CAP + 1, f);
-  failed = ferror(f);
-  if (fclose(f) || failed) {
-    issue(&p->error, "IO", "cannot read the source file", "check the path");
-  } else if (length > SOURCE_CAP) {
-    issue(&p->error, "IO_SIZE", "the source file is larger than 1 MiB",
-          "split the program into smaller files");
-  } else {
-    parse(p, source, length);
-    return source;
+  if (prelude) {
+    if (!read_part(prelude, p, source, &length)) goto failure;
+    if (length && source[length-1] != '\n') {
+      if (length == SOURCE_CAP) {
+        oversized(p);
+        goto failure;
+      }
+      source[length++] = '\n';
+    }
   }
+  if (!read_part(file, p, source, &length)) goto failure;
+  parse(p, source, length);
+  return source;
+failure:
   free(source);
   return NULL;
 }
 
-static void json(const Program *p) {
+char *load_source(const char *file, Program *p) {
+  return load_program(NULL, file, p);
+}
+
+static void json(const Program *p, Mode mode, int observation) {
   const Diagnostic *e = &p->error;
-  printf("{\"schema\":\"tiller-check-v1\",\"ok\":%s,\"counts\":{\"parsed\":%zu,"
-         "\"typed\":%zu,\"laws_discharged\":%zu,\"tests_passed\":%zu,\"circuit_rows\":0},"
-         "\"diagnostics\":[", e->code ? "false" : "true", p->parsed, p->typed, p->laws, p->tests);
+  if (mode == RUN)
+    fputs("{\"schema\":\"tiller-run-v1\",\"ok\":false,\"trace\":[],\"diagnostics\":[", stdout);
+  else printf("{\"schema\":\"tiller-check-v1\",\"ok\":%s,\"counts\":{\"parsed\":%zu,"
+              "\"typed\":%zu,\"laws_discharged\":%zu,\"tests_passed\":%zu,\"circuit_rows\":0},"
+              "\"diagnostics\":[", e->code ? "false" : "true", p->parsed, p->typed, p->laws, p->tests);
   if (e->code) {
     size_t start = e->name.start.offset;
-    printf("{\"code\":\"%s\",\"def\":", e->code);
+    printf("{\"code\":\"%s\",", e->code);
+    if (observation) printf("\"observation\":%d,", observation);
+    fputs("\"def\":", stdout);
     /* Only ASCII identifiers enter the JSON from the input. The remaining
      * strings are fixed compiler messages, with no interpolated source. */
     if (e->name.end > start)
@@ -120,10 +154,11 @@ int model_diagnostic(Diagnostic *e, ModelIssue error) {
   return 2;
 }
 
-static Verdict process(const char *file, Mode mode, const char *path) {
+static Verdict process(const char *file, Mode mode, Inputs in) {
   Program p = {0};
-  char *source = load_source(file, &p);
+  char *source = load_program(in.prelude, file, &p);
   Diagnostic *e = &p.error;
+  int observation = 0;
   Verdict v = ACCEPT;
   if (!source) v = FAULT;
   else if (e->code) v = strcmp(e->code, "OOM") == 0 ? FAULT : REFUSE;
@@ -131,18 +166,19 @@ static Verdict process(const char *file, Mode mode, const char *path) {
   else {
     Model model = {0};
     Kernel k = {0};
-    if (path) {
-      v = (Verdict)model_diagnostic(e, gguf_load(&model, path));
+    if (in.model) {
+      v = (Verdict)model_diagnostic(e, gguf_load(&model, in.model));
       k.model = &model;
     }
     if (v == ACCEPT) {
       check_definitions(&k, &p);
+      if (!e->code && mode == RUN) observation = write_trace(&k, &p, in.count, in.names);
       if (e->code) v = !strcmp(e->code, "OOM") ? FAULT : REFUSE;
     }
     free_kernel(&k);
     gguf_free(&model);
   }
-  if (mode == JSON) json(&p);
+  if (mode == JSON || (mode == RUN && e->code)) json(&p, mode, observation);
   if (mode == CHECK && v == ACCEPT) puts("ok");
   if (e->code) {
     fprintf(stderr, "langc: %s %u:%u: %s (hint: %s)\n", e->code, e->at.line, e->at.col,
@@ -154,30 +190,42 @@ static Verdict process(const char *file, Mode mode, const char *path) {
 }
 
 int main(int argc, char **argv) {
-  const char *model = NULL;
+  Inputs in = {0};
   if (argc == 2 && strcmp(argv[1], "--version") == 0) {
     puts("tiller langc " LANGC_VERSION);
     return finish(ACCEPT);
   }
   if (argc > 2 && !strcmp(argv[1], "--gguf")) {
-    model = argv[2];
+    in.model = argv[2];
+    argv += 2;
+    argc -= 2;
+  }
+  if (argc > 2 && !strcmp(argv[1], "--prelude")) {
+    in.prelude = argv[2];
     argv += 2;
     argc -= 2;
   }
   if (argc == 3 && strcmp(argv[1], "check") == 0 && strcmp(argv[2], "--json") != 0)
-    return process(argv[2], CHECK, model);
+    return process(argv[2], CHECK, in);
   if (argc == 4 && strcmp(argv[1], "check") == 0 && strcmp(argv[2], "--json") == 0)
-    return process(argv[3], JSON, model);
-  if (!model && argc == 3 && strcmp(argv[1], "fmt") == 0 && strcmp(argv[2], "--check") != 0)
-    return process(argv[2], FMT, NULL);
-  if (!model && argc == 4 && strcmp(argv[1], "fmt") == 0 && strcmp(argv[2], "--check") == 0)
-    return process(argv[3], FMT_CHECK, NULL);
-  {
-    int status = store_command(argc, argv, model);
+    return process(argv[3], JSON, in);
+  if (argc >= 3 && !strcmp(argv[1], "run")) {
+    in.count = argc - 3;
+    in.names = argv + 3;
+    return process(argv[2], RUN, in);
+  }
+  if (!in.prelude) {
+    int status;
+    if (!in.model && argc == 3 && !strcmp(argv[1], "fmt") && strcmp(argv[2], "--check"))
+      return process(argv[2], FMT, in);
+    if (!in.model && argc == 4 && !strcmp(argv[1], "fmt") && !strcmp(argv[2], "--check"))
+      return process(argv[3], FMT_CHECK, in);
+    status = store_command(argc, argv, in.model);
     if (status >= 0) return finish((Verdict)status);
   }
   fputs("usage: langc --version\n"
-        "       langc [--gguf FILE] check [--json] FILE\n"
+        "       langc [--gguf FILE] [--prelude FILE] check [--json] FILE\n"
+        "       langc [--gguf FILE] [--prelude FILE] run FILE NAME [NAME ...]\n"
         "       langc fmt [--check] FILE\n"
         "       langc [--gguf FILE] [--db PATH] add|update|affected FILE\n"
         "       langc [--db PATH] rename OLD NEW\n"
