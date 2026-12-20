@@ -19,7 +19,7 @@ the vote has rank 1. Change the piece in `prompt` and run it again.
 ## Source executor
 
 ```text
-langc [--gguf MODEL] [--prelude LIB] run FILE NAME [NAME ...]
+langc [--gguf MODEL] [--prelude LIB] [--prelude LIB] run FILE NAME [NAME ...]
 ```
 
 The [executor](../src/run.c) reads the checked values of 1 to 64 named
@@ -50,9 +50,13 @@ to select a record field or `dequant` to select a stored weight's numeric
 values. See [diagnostics](SYNTAX.md#checks-and-refusals). A write fault
 can interrupt output. Require exit 0 and a complete line.
 
-S6 executes checked source. The trace records requested observations.
-Compilation to an augmented GGUF, execution of a compiled graph and proof
-traces are later [plan](PLAN.md) items. `circuit_rows` stays zero.
+Up to two preludes can precede a source file. The second can use the
+first. S7 can also [compile selected observations](GGUF.md#augmented-gguf).
+Artifact replay checks their closed dependency graph again and reads
+the resulting values through this same executor. The graph omits
+unreachable definitions, including unrelated tests. Check the original
+source to validate every law. Proof traces remain a later [plan](PLAN.md)
+item and `circuit_rows` stays zero.
 
 ## The forward pass
 
@@ -199,3 +203,89 @@ The normal gate only uses TinyCC and the local fixtures. To inspect the
 independent calculation, use `build/reference --fixtures` for numerators
 and seeds, `--record` for the labelled trace or `--pairs` for all pairs.
 None of these commands rewrites a golden file.
+
+## Activation control
+
+The second [prelude](../prelude/control.tl) takes the same weights,
+vocabulary and shapes. It adds no tokenizer or model parameters.
+
+```text
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl --prelude prelude/control.tl run examples/control.tl direction baseline steered beforeToken afterToken nextPiece following outputLength
+```
+
+In the [example](../examples/control.tl), `contrast` takes two forward
+passes and subtracts the final `begin blue` residual from the final
+`begin red` residual. The signed numerators are [3190, 1566, -1559,
+899] at scale 11. Adding half this vector at `outputLayer` changes
+the greedy prediction for `begin blue` from ink (6) to end (2).
+
+* `inject h v amount` adds the scaled direction to the activation.
+  `positiveOnly h r v amount` applies it only when the fixed-point
+  dot product of r and h is strictly positive. Zero and negative scores
+  leave h unchanged.
+* `steer` targets the last token at exactly one of two sites.
+  `inputLayer` changes its embedding before attention. The first
+  token of a pair keeps its original embedding. `outputLayer` adds
+  after the FFN residual and before the output normalization.
+  `controlled` reads the resulting logits. The one-token forms are
+  `steerOne` and `controlledOne`. [Zero strength](../test/s7/zero.tl)
+  recovers the S6 logits for either site, any direction and any tokens.
+* For a supplied unit direction r, `project h r` computes r times
+  the dot product, and `ablate h r` subtracts the projection.
+  `orthogonalise` and `orthogonalDown` apply this subtraction to the
+  output vector at each input index of a [4, 4] or [8, 4] matrix.
+  The first axis is contiguous. These functions return new tensors.
+  They leave the model bytes alone.
+
+There is no implicit normalization or division by the vector length.
+A zero direction gives zero projection and preserves activations and
+weights. A non-unit direction scales the removed component by its
+squared norm in real arithmetic. Rounding and saturation can leave a
+residual even for an exact unit vector. [One non-axis example](../test/s7/unit.tl)
+has a remaining dot product of magnitude 1/2048.
+
+## Greedy generation
+
+`greedy` chooses the largest signed logit. In a tie the earlier piece
+wins, in order unknown, begin, end, red, gold, blue, ink and gray.
+`generateOne q` starts with the S6 one-position result. `generate p q`
+starts with the two-position result. Both take whole pieces. The
+second step recomputes on the last prompt piece and the first emitted
+piece at positions 0 and 1. There is no longer context or cache.
+The example's `generated` uses the original model. To inspect a single
+controlled choice use `greedy` on the controlled logits.
+
+A `Completion` carries two slots and a length from 0 through 2.
+Read them with `firstGenerated`, `secondGenerated` and `generatedLength`.
+An end at the prompt tail stops immediately. An earlier end in a
+two-piece prompt has no such effect. Include a newly emitted end in
+the length and stop at that end or after two pieces. Pad unused
+slots with end. This is a finite calculation and can evaluate a masked
+candidate even after a stop. The [tests](../test/s7/greedy.tl) include
+ties, stops and padding.
+
+## Control measurements
+
+The [C99 reference](../test/reference.c) checks every signed numerator
+and rank independently on the fixed grid, then compares numerical
+outputs with binary64. These measurements cover the supplied fixtures.
+
+| Case | Numerical lanes | Maximum absolute error | After clamping the reference | Saturated operations |
+| --- | ---: | ---: | ---: | ---: |
+| Two-token contrast, sites and logits | 36 | 0.00192642238653 | 0.00192642238653 | 0 |
+| One-token logits at both sites | 16 | 0.000982600075732 | 0.000982600075732 | 0 |
+| Unit projection, ablation and both matrices | 57 | 0.00048828125 | 0.00048828125 | 0 |
+| Signs, projection and deliberate extremes | 28 | 0.5 | 0.000244140625 | 2 |
+
+Two extreme reference lanes are outside the layout. No exponential
+or normalization lookup clamps in these cases. The reference also
+checks the five ranks from the example and the complete generation
+result for each of eight single pieces and 64 ordered pairs. A
+completion's rank is first + 8 times second + 64 times length.
+
+The optional CPU comparison above gives the same errors on the
+[bundled model](GGUF.md#augmented-gguf). With a split ggml build include
+`-lggml-base` in `LLAMA_LIBS`. For the example vector,
+`build/libcheck --control build/vector.gguf` verifies metadata and
+each stored F32 through ggml. The one-block fixture has no active
+llama.cpp vector slot. Tiller performs the interventions measured here.

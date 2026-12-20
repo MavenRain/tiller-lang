@@ -9,5 +9,7 @@
  * A refusal sets p->error before any part of the trace is written.
  * Return the one-based index of a bad name, zero if none. */
 int write_trace(const Kernel *k, Program *p, int count, char **names);
+int select_values(const Kernel *k, Program *p, int count, char **names, const Value **values);
+void print_trace(int count, char **labels, const Value *const *values);
 
 #endif

@@ -153,3 +153,136 @@ structure, a nonfinite payload or an unsupported type returns status 1.
 A missing file, oversized file or allocation failure returns status 2.
 Name, shape and encoding refusals during checking retain the successfully
 checked prefix. Formatting requires only the source file.
+
+## Augmented GGUF
+
+Run from the repository root with fresh output paths. The three modes
+package the same entry when given the same ordered selection.
+
+```text
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl --prelude prelude/control.tl compile examples/control.tl build/overlay.gguf direction
+build/langc --gguf build/llama.gguf run --artifact build/overlay.gguf
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl --prelude prelude/control.tl compile --bundle examples/control.tl build/bundle.gguf direction
+build/langc run --artifact build/bundle.gguf
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl --prelude prelude/control.tl compile --control examples/control.tl build/vector.gguf direction
+build/langc --gguf build/llama.gguf run --artifact build/vector.gguf
+```
+
+The [writer](../src/artifact.c) checks all source and takes 1 to 64
+observations in request order. The default overlay contains just
+metadata and zero padding to 32 bytes. It needs the exact base at replay.
+A bundle appends eight fields after the base metadata and adjusts the
+metadata count and zero padding. Descriptor order, offsets, gaps and
+tensor bytes are retained. Removing the suffix and restoring the count
+and original alignment recovers the pinned file. A bundle takes no
+external base. A control vector is a separate overlay with derived
+tensors. A base containing any `tiller.` key is refused.
+
+### Version 1 fields
+
+Each digest is SHA3-256 written as 64 lowercase ASCII hex digits.
+All encoded integers are little endian. These keys appear in order.
+
+| Key | GGUF type | Value |
+| --- | --- | --- |
+| `tiller.version` | UINT32 | 1 |
+| `tiller.mode` | STRING | `overlay`, `bundle` or `controlvector` |
+| `tiller.base.sha3_256` | STRING | Digest of the entire original GGUF |
+| `tiller.program.root` | STRING | Digest of the IR payload |
+| `tiller.program.ir` | ARRAY of UINT8 | Ordered entry graph |
+| `tiller.weights.commitment` | STRING | Digest of the tensor manifest |
+| `tiller.entry.inputs` | ARRAY of STRING | Empty for closed S7 entries |
+| `tiller.entry.outputs` | ARRAY of STRING | One description per observation |
+
+The IR starts with ASCII `TIR1`, a u32 output count, then one u32
+zero-based graph index and 64-byte [definition hash](STORE.md#what-is-hashed)
+per output. The rest is executable Tiller source, one compact declaration
+per LF-terminated line. Walk roots in request order and dependencies in
+source occurrence order, including references in types. Emit in postorder,
+merge equal hashes, number definitions `g0`, `g1`, ... and rewrite bound
+variables by level with prefix `v`. Weight identities include the base
+pin. Unused declarations and display names are outside the entry root.
+
+A description gives the display name, a space, layout, a space and the
+64-byte type hash. Layouts include `Fx[16,11]`, `Tensor[4] Fx[16,11]`,
+`Axis[8]` and `Class[8]`. Within brackets decimal components are
+comma-separated with no spaces. Shapes use the stored axis order.
+
+The manifest starts with ASCII `TWT1` and a u32 count of **all** base
+tensors. In bytewise name order append the u64 name length, name bytes,
+u32 ggml ID, u32 rank, each dimension as u64, u64 payload byte length
+and 64-byte digest of the raw payload. A metadata-only edit can preserve
+this commitment while changing the whole-file pin. Derived directions
+are checked by regeneration. Digests establish content identity and
+provide no evidence about who produced a file.
+
+### Validation and diagnostics
+
+Before creating the destination exclusively, the writer parses the
+encoded bytes, resolves the base, rechecks the graph in a fresh kernel,
+regenerates the entire file and compares the selected results with the
+source run. Replay repeats the file and graph checks and returns all
+observations as [tiller-run-v1](RUN.md#source-executor). It takes no
+source or prelude. A failed check yields an empty trace. The
+[round-trip tests](../test/artifact.c) also reopen each written file.
+
+Use a writable directory on a filesystem that supports POSIX hard links.
+The compiler writes a private temporary file beside the requested path,
+closes it, and creates the final name with `link`. An existing name is
+never replaced. An interruption can leave a scratch file named
+`.tiller-XXXXXX` (or `_tiller-XXXXXX` for dot-prefixed destinations)
+with a random suffix. Until the link succeeds, the requested path stays
+free for a retry. This covers process interruption. There is no guarantee
+of durability across power loss.
+
+A successful `tiller-compile-v1` line includes `ok`, `mode`,
+`program_root`, `weights_commitment`, `base_sha3_256`, `outputs`
+(count), `bytes` and `diagnostics`. Failure reports `ok` false and a
+diagnostic. All [file limits](#accepted-file-subset) apply to the
+finished image, including one metadata element per IR byte. Both the
+source and rendered graph must fit the [kernel limits](KERNEL.md#bounds-and-progress).
+
+| Diagnostic | Cause |
+| --- | --- |
+| `MODEL_REQUIRED` | Missing base for compilation or overlay replay |
+| `ARTIFACT_BASE` | Conflicting, reserved or mismatched base |
+| `ARTIFACT_GRAPH` | Entry source or selection failed rechecking |
+| `ARTIFACT_FORMAT` | Invalid fields, commitments or noncanonical encoding |
+| `CONTROL_MODEL`, `CONTROL_SHAPE` | Missing llama dimensions, too many vectors or wrong layout |
+| `IO`, `IO_SIZE` | Includes an existing destination or an oversized image |
+
+Ordinary source, observation and GGUF errors retain their own codes.
+
+## llama.cpp conventions
+
+The convention check used llama.cpp v1.1.0 at
+`171527522610996f5f0acf12334e185156ca8f44`.
+The [generator](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/tools/cvector-generator/cvector-generator.cpp#L357-L374)
+writes STRING `general.architecture` = `controlvector`, STRING
+`controlvector.model_hint` from the model architecture (here `llama`)
+and INT32 `controlvector.layer_count` equal to the number of vectors.
+The [mean](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/tools/cvector-generator/mean.hpp#L18)
+and [PCA](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/tools/cvector-generator/pca.hpp#L305)
+paths name tensors `direction.1`, `direction.2` and so on.
+S7 writes one rank-one F32 tensor per output, in selection order, with
+32-byte alignment. Each signed Fx value is exactly representable in
+binary32. The base must declare UINT32 `llama.embedding_length` equal
+to the vector width and UINT32 `llama.block_count` at least the count.
+
+The [loader](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/common/common.cpp#L2003-L2090)
+visits every tensor and accepts one-based indices through block count N.
+It expects consistent widths. A vector file contains no base tensors.
+The [generator](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/tools/cvector-generator/cvector-generator.cpp#L192-L215)
+collects N-1 directions. The [runtime](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-adapter.cpp#L65-L76)
+leaves slot zero empty and uses slots 1 through N-1, after the
+[FFN residual](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/models/llama.cpp#L204-L210).
+For N = 1, `direction.1` meets the loader convention and **there is no
+active external slot**. See the [separate measurements](RUN.md#control-measurements).
+
+The [LoRA loader](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-adapter.cpp#L205-L221)
+checks `general.type` = `adapter`, matching `general.architecture` and
+`adapter.type` = `lora`. It reads F32
+[`adapter.lora.alpha`](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-arch.cpp#L515-L516),
+pairs [`.lora_a` and `.lora_b`](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-adapter.cpp#L268-L293)
+and uses a [special embedding orientation](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-adapter.cpp#L363-L383).
+LoRA output belongs to S8.

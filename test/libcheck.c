@@ -1,6 +1,7 @@
 /* Optional CPU measurement against llama.cpp 1.1.0. The portable gate
  * compares the same frozen rows with the Tiller CLI and C99 equations. */
 #include <llama.h>
+#include <gguf.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -111,6 +112,37 @@ static void run(Measurement *m, struct llama_model *model, int pairs) {
   llama_free(ctx);
 }
 
+/* Exercise the actual ggml file reader without starting inference.
+ * The one-block fixture has no active llama.cpp control slot. */
+static void vector_file(const char *path) {
+  static const int raw[] = {3190, 1566, -1559, 899};
+  struct ggml_context *data = NULL;
+  struct gguf_init_params params = {false, &data};
+  struct gguf_context *gguf = gguf_init_from_file(path, params);
+  struct ggml_tensor *v;
+  int64_t layers, arch, hint;
+  int i;
+  require(gguf && data && gguf_get_version(gguf) == 3, "read control vector");
+  layers = gguf_find_key(gguf, "controlvector.layer_count");
+  arch = gguf_find_key(gguf, "general.architecture");
+  hint = gguf_find_key(gguf, "controlvector.model_hint");
+  require(layers >= 0 && gguf_get_kv_type(gguf, layers) == GGUF_TYPE_INT32 &&
+          gguf_get_val_i32(gguf, layers) == 1, "layer count");
+  require(arch >= 0 && gguf_get_kv_type(gguf, arch) == GGUF_TYPE_STRING &&
+          !strcmp(gguf_get_val_str(gguf, arch), "controlvector"), "architecture");
+  require(hint >= 0 && gguf_get_kv_type(gguf, hint) == GGUF_TYPE_STRING &&
+          !strcmp(gguf_get_val_str(gguf, hint), "llama"), "model hint");
+  require(gguf_get_n_tensors(gguf) == 1 && gguf_find_tensor(gguf, "direction.1") == 0,
+          "one-based direction");
+  v = ggml_get_tensor(data, "direction.1");
+  require(v && v->data && v->type == GGML_TYPE_F32 && ggml_n_dims(v) == 1 &&
+          ggml_nelements(v) == 4, "direction shape");
+  for (i = 0; i < 4; i++) require(((const float *)v->data)[i] == raw[i]/2048.0f, "control lane");
+  gguf_free(gguf);
+  ggml_free(data);
+  puts("ggml: controlvector, llama, 1 layer, direction.1 F32[4] exact");
+}
+
 int main(int argc, char **argv) {
   Measurement stats = {0};
   ggml_backend_dev_t no_offload[] = {NULL};
@@ -119,6 +151,10 @@ int main(int argc, char **argv) {
   size_t n;
   FILE *f;
   int pairs = argc == 4 && !strcmp(argv[3], "--pairs");
+  if (argc == 3 && !strcmp(argv[1], "--control")) {
+    vector_file(argv[2]);
+    return fflush(stdout) || ferror(stdout) ? 1 : 0;
+  }
   require(argc == 3 || pairs, "usage: libcheck MODEL TRACE [--pairs]");
   f = fopen(argv[2], "rb");
   require(f != NULL, "open trace");

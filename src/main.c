@@ -1,19 +1,22 @@
 /* tiller-lang CLI. Formatting needs only a successful parse. */
 #include "store.h"
-#include "run.h"
+#include "artifact.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define LANGC_VERSION "0.6.0-s6"
+#define LANGC_VERSION "0.7.0-s7"
 
 typedef struct {
-  const char *model, *prelude;
+  const char *model, *prelude[2];
+  int libraries;
   int count;
   char **names;
+  ArtifactMode mode;
+  const char *output;
 } Inputs;
 
-typedef enum { CHECK, JSON, FMT, FMT_CHECK, RUN } Mode;
+typedef enum { CHECK, JSON, FMT, FMT_CHECK, RUN, COMPILE, ARTIFACT } Mode;
 typedef enum { ACCEPT = 0, REFUSE = 1, FAULT = 2 } Verdict;
 
 static void issue(Diagnostic *e, const char *code, const char *message, const char *hint) {
@@ -46,15 +49,16 @@ static int read_part(const char *file, Program *p, char *source, size_t *length)
 
 /* A prelude is a source prefix. The shared cap includes a separating LF
  * when needed, so a trailing comment cannot swallow the first definition. */
-static char *load_program(const char *prelude, const char *file, Program *p) {
+static char *load_program(const Inputs *in, const char *file, Program *p) {
+  int i;
   size_t length = 0;
   char *source = malloc(SOURCE_CAP + 1);
   if (!source) {
     issue(&p->error, "OOM", "cannot allocate source buffer", "free memory and retry");
     return NULL;
   }
-  if (prelude) {
-    if (!read_part(prelude, p, source, &length)) goto failure;
+  for (i = 0; in && i < in->libraries; i++) {
+    if (!read_part(in->prelude[i], p, source, &length)) goto failure;
     if (length && source[length-1] != '\n') {
       if (length == SOURCE_CAP) {
         oversized(p);
@@ -77,8 +81,10 @@ char *load_source(const char *file, Program *p) {
 
 static void json(const Program *p, Mode mode, int observation) {
   const Diagnostic *e = &p->error;
-  if (mode == RUN)
+  if (mode == RUN || mode == ARTIFACT)
     fputs("{\"schema\":\"tiller-run-v1\",\"ok\":false,\"trace\":[],\"diagnostics\":[", stdout);
+  else if (mode == COMPILE)
+    fputs("{\"schema\":\"tiller-compile-v1\",\"ok\":false,\"diagnostics\":[", stdout);
   else printf("{\"schema\":\"tiller-check-v1\",\"ok\":%s,\"counts\":{\"parsed\":%zu,"
               "\"typed\":%zu,\"laws_discharged\":%zu,\"tests_passed\":%zu,\"circuit_rows\":0},"
               "\"diagnostics\":[", e->code ? "false" : "true", p->parsed, p->typed, p->laws, p->tests);
@@ -156,11 +162,12 @@ int model_diagnostic(Diagnostic *e, ModelIssue error) {
 
 static Verdict process(const char *file, Mode mode, Inputs in) {
   Program p = {0};
-  char *source = load_program(in.prelude, file, &p);
+  char *source = mode == ARTIFACT ? NULL : load_program(&in, file, &p);
   Diagnostic *e = &p.error;
   int observation = 0;
   Verdict v = ACCEPT;
-  if (!source) v = FAULT;
+  if (mode == ARTIFACT) v = (Verdict)execute_artifact(file, in.model, e);
+  else if (!source) v = FAULT;
   else if (e->code) v = strcmp(e->code, "OOM") == 0 ? FAULT : REFUSE;
   else if (mode == FMT || mode == FMT_CHECK) v = print_source(&p, mode);
   else {
@@ -173,12 +180,15 @@ static Verdict process(const char *file, Mode mode, Inputs in) {
     if (v == ACCEPT) {
       check_definitions(&k, &p);
       if (!e->code && mode == RUN) observation = write_trace(&k, &p, in.count, in.names);
-      if (e->code) v = !strcmp(e->code, "OOM") ? FAULT : REFUSE;
+      if (!e->code && mode == COMPILE)
+        v = (Verdict)compile_artifact(&k, &p, in.mode, in.output, in.count, in.names);
+      else if (e->code) v = !strcmp(e->code, "OOM") ? FAULT : REFUSE;
     }
     free_kernel(&k);
     gguf_free(&model);
   }
-  if (mode == JSON || (mode == RUN && e->code)) json(&p, mode, observation);
+  if (mode == JSON || ((mode == RUN || mode == ARTIFACT || mode == COMPILE) && e->code))
+    json(&p, mode, observation);
   if (mode == CHECK && v == ACCEPT) puts("ok");
   if (e->code) {
     fprintf(stderr, "langc: %s %u:%u: %s (hint: %s)\n", e->code, e->at.line, e->at.col,
@@ -200,8 +210,8 @@ int main(int argc, char **argv) {
     argv += 2;
     argc -= 2;
   }
-  if (argc > 2 && !strcmp(argv[1], "--prelude")) {
-    in.prelude = argv[2];
+  while (argc > 2 && !strcmp(argv[1], "--prelude") && in.libraries < 2) {
+    in.prelude[in.libraries++] = argv[2];
     argv += 2;
     argc -= 2;
   }
@@ -209,12 +219,25 @@ int main(int argc, char **argv) {
     return process(argv[2], CHECK, in);
   if (argc == 4 && strcmp(argv[1], "check") == 0 && strcmp(argv[2], "--json") == 0)
     return process(argv[3], JSON, in);
-  if (argc >= 3 && !strcmp(argv[1], "run")) {
+  if (argc >= 3 && !strcmp(argv[1], "compile")) {
+    int start = 2;
+    if (!strcmp(argv[start], "--bundle")) { in.mode = BUNDLE; start++; }
+    else if (!strcmp(argv[start], "--control")) { in.mode = CONTROL_VECTOR; start++; }
+    if (argc >= start + 2 && strncmp(argv[start], "--", 2)) {
+      in.output = argv[start + 1];
+      in.count = argc - start - 2;
+      in.names = argv + start + 2;
+      return process(argv[start], COMPILE, in);
+    }
+  }
+  if (argc >= 3 && !strcmp(argv[1], "run") && !strcmp(argv[2], "--artifact")) {
+    if (argc == 4 && !in.libraries) return process(argv[3], ARTIFACT, in);
+  } else if (argc >= 3 && !strcmp(argv[1], "run")) {
     in.count = argc - 3;
     in.names = argv + 3;
     return process(argv[2], RUN, in);
   }
-  if (!in.prelude) {
+  if (!in.libraries) {
     int status;
     if (!in.model && argc == 3 && !strcmp(argv[1], "fmt") && strcmp(argv[2], "--check"))
       return process(argv[2], FMT, in);
@@ -224,8 +247,10 @@ int main(int argc, char **argv) {
     if (status >= 0) return finish((Verdict)status);
   }
   fputs("usage: langc --version\n"
-        "       langc [--gguf FILE] [--prelude FILE] check [--json] FILE\n"
-        "       langc [--gguf FILE] [--prelude FILE] run FILE NAME [NAME ...]\n"
+        "       langc [--gguf FILE] [--prelude FILE] [--prelude FILE] check [--json] FILE\n"
+        "       langc [--gguf FILE] [--prelude FILE] [--prelude FILE] run FILE NAME [NAME ...]\n"
+        "       langc --gguf BASE [--prelude LIB] [--prelude LIB] compile [--bundle|--control] FILE OUT NAME [NAME ...]\n"
+        "       langc [--gguf BASE] run --artifact OUT\n"
         "       langc fmt [--check] FILE\n"
         "       langc [--gguf FILE] [--db PATH] add|update|affected FILE\n"
         "       langc [--db PATH] rename OLD NEW\n"

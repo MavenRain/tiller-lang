@@ -355,11 +355,11 @@ static void propose(Store *s) {
  * Re-importing the resulting export therefore preserves its byte order. */
 typedef struct { RowInfo *row; Edge *next; } Frame;
 
-static void order_graph(Store *s) {
+static size_t order_graph(Store *s, RowInfo **roots, size_t count) {
   size_t i, n = 0, depth = 0;
   Frame *stack = reserve(s, s->count, sizeof(Frame));
-  for (i = 0; i < s->count; i++) {
-    RowInfo *r = s->rows + i;
+  for (i = 0; i < count; i++) {
+    RowInfo *r = roots ? roots[i] : s->rows + i;
     if (r->visit) continue;
     r->visit = 1;
     stack[depth++] = (Frame){r, r->uses};
@@ -395,6 +395,56 @@ static void order_graph(Store *s) {
       }
     }
   }
+  return n;
+}
+
+/* Emit an executable DAG in the ordinary grammar. The roots are in
+ * observation order and edges are in token order, so postorder does
+ * not depend on the placement of independent source declarations.
+ * Only scratch rows are renamed. The caller owns the parsed program. */
+void entry_graph(Store *s, const Program *p, size_t count, char **names,
+                 Buffer *source, RowInfo **entries) {
+  RowInfo **seen;
+  size_t i, n, unique = 0;
+  s->action = ADD;
+  s->input = *p;
+  s->count = 0;
+  s->slots = 2 * p->parsed + 1;
+  s->rows = reserve(s, p->parsed, sizeof(RowInfo));
+  s->names = reserve(s, s->slots, sizeof(RowInfo *));
+  s->order = reserve(s, p->parsed, sizeof(RowInfo *));
+  propose(s);
+  for (i = 0; i < count; i++) {
+    entries[i] = lookup_name(s, names[i]);
+    if (!entries[i])
+      fail_store(s, 1, "RUN_NAME", "entry is not defined", "select a checked observation");
+  }
+  n = order_graph(s, entries, count);
+  /* Identify first, while every edge still has its original target.
+   * A second pass assigns one graph number per distinct identity. */
+  for (i = 0; i < n; i++) identify(s, s->order[i]);
+  seen = reserve(s, s->slots, sizeof(RowInfo *));
+  s->prefix = "v";
+  for (i = 0; i < n; i++) {
+    RowInfo *r = s->order[i], *old;
+    size_t h = bucket(s, r->hash);
+    char name[32];
+    for (old = seen[h]; old; old = old->next)
+      if (!strcmp(old->hash, r->hash)) break;
+    if (old) {
+      r->name = old->name;
+      r->id = old->id;
+      continue;
+    }
+    r->next = seen[h];
+    seen[h] = r;
+    r->id = unique++;
+    snprintf(name, sizeof(name), "g%zu", r->id);
+    r->name = copy_bytes(s, name, strlen(name));
+    show_source(s, source, r, 0);
+    if (source->size > SOURCE_CAP)
+      fail_store(s, 2, "IO_SIZE", "compiled graph exceeds 1 MiB", "select fewer observations");
+  }
 }
 
 /* Replace pins even in omitted declarations, including their signatures.
@@ -416,7 +466,7 @@ void plan_changes(Store *s) {
   if (s->input.first) propose(s);
   fresh_prefix(s);
   s->order = reserve(s, s->count, sizeof(RowInfo *));
-  order_graph(s);
+  order_graph(s, NULL, s->count);
   /* A forward pass computes the reverse closure. Occurrences point
    * to bindings, so equal-content aliases can change independently. */
   for (i = 0; i < s->count; i++) {

@@ -72,6 +72,7 @@ void fail_store(Store *s, int status, const char *code, const char *message, con
 void store_fault(Store *s);
 void invalid_store(Store *s);
 void *reserve(Store *s, size_t n, size_t size);
+void release_memory(Store *s);
 char *copy_bytes(Store *s, const char *src, size_t n);
 void append_bytes(Store *s, Buffer *b, const char *src, size_t n);
 void append_str(Store *s, Buffer *b, const char *src);
@@ -95,6 +96,9 @@ void check_identity(Store *s, const char *name, const char *hash,
                     const char *type, const char *canon);
 void load_graph(Store *s);
 void plan_changes(Store *s);
+/* Resolve a checked source in an empty scratch arena. No database is opened. */
+void entry_graph(Store *s, const Program *p, size_t count, char **names,
+                 Buffer *source, RowInfo **entries);
 void check_changes(Store *s);
 void show_source(Store *s, Buffer *b, RowInfo *row, int signature);
 char *signature_hash(Store *s, const char *source);

@@ -34,7 +34,12 @@ struct Value {
     struct { Quotient *of; unsigned index; } point;
     struct { Quotient *of; Fx value; } scalar;
     const Weight *weight;
-    struct { Operation *op; Value **args; struct Specialization *memo; } suspended;
+    struct {
+      Operation *op;
+      Value **args;
+      struct Specialization *memo;
+      Value *compared;
+    } suspended;
     struct { Value *domain, *var, *body; } bind;
     struct { Value *family, *start, *end; } path;
     struct { Value *fn, *arg, *path; } app;

@@ -389,6 +389,13 @@ Value *compute_numeric(Kernel *k, Operation *op, Value **args) {
   if (op->form == DEQUANT)
     return args[0]->kind == STORED ? decoded(k, op->other, args[0]->as.weight) : NULL;
   if (op->form == FX_LOOKUP) return lookup_value(k, op, args);
+  /* A signed lane is in range already. Adding zero on either side and
+   * subtracting zero cannot round or saturate, even on open inputs. */
+  if (op->form == FX_ADD || op->form == FX_SUB) {
+    if (args[1]->kind == SCALAR && !fx_raw(args[1]->as.scalar.value)) return args[0];
+    if (op->form == FX_ADD && args[0]->kind == SCALAR && !fx_raw(args[0]->as.scalar.value))
+      return args[1];
+  }
   /* A product vanishes even if the other factor is a rigid gain.
    * The signed zero has a unique representative at this layout. */
   if (op->form == FX_MUL) {

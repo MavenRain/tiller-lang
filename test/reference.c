@@ -12,8 +12,9 @@
 #define HIGH (32767.0 / UNIT)
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
-typedef struct { double x[8]; } Vector;
-enum Group { INPUT, ATTENTION, BLOCK, LOGITS, MEANS, PCA, PROBES, LABEL, GROUPS };
+typedef struct { double x[32]; } Vector;
+enum Group { INPUT, ATTENTION, BLOCK, LOGITS, MEANS, PCA, PROBES, LABEL, GROUPS,
+             PIECE_ID, LENGTH_ID, COMPLETION_ID, MATRIX };
 typedef struct {
   const char *name;
   enum Group group;
@@ -147,10 +148,11 @@ typedef struct {
   Vector ffn_norm, gate, up, product, hidden, output, logits;
 } Frame;
 
-static Frame forward(unsigned token, const Frame *past) {
+static Frame with_offset(unsigned token, const Frame *past, const Vector *input) {
   Frame f = {0};
   unsigned i;
   for (i = 0; i < 4; i++) f.embedding.x[i] = coefficients[EMBEDDING].ticks[4*token+i] / 64.0;
+  if (input) f.embedding = combine(f.embedding, *input, 1);
   f.norm = rms(ATTN_GAIN, f.embedding);
   f.q = rope(project(QUERY, f.norm), past != NULL);
   f.k = rope(project(KEY, f.norm), past != NULL);
@@ -175,8 +177,12 @@ static Frame forward(unsigned token, const Frame *past) {
   return f;
 }
 
+static Frame forward(unsigned token, const Frame *past) {
+  return with_offset(token, past, NULL);
+}
+
 static void record(Trace *t, const char *name, enum Group group, unsigned width, Vector v) {
-  require(t->n < LENGTH(t->samples) && width <= 8, "trace capacity");
+  require(t->n < LENGTH(t->samples) && width <= LENGTH(v.x), "trace capacity");
   t->samples[t->n++] = (Sample){name, group, width, v};
 }
 
@@ -307,13 +313,16 @@ static void emit(FILE *f, const Trace *t) {
   for (i = 0; i < t->n; i++) {
     const Sample *s = t->samples+i;
     fprintf(f, "%s{\"name\":\"%s\",", i ? "," : "", s->name);
-    if (s->group == INPUT || s->group == LABEL)
+    if (s->group == INPUT || s->group == LABEL || s->group == PIECE_ID ||
+        s->group == LENGTH_ID || s->group == COMPLETION_ID)
       fprintf(f, "\"kind\":\"%s\",\"size\":%u,\"rank\":%u}",
-              s->group == INPUT ? "axis" : "class", s->group == INPUT ? 8 : 2,
+              s->group == INPUT ? "axis" : "class", s->group == LENGTH_ID ? 3 :
+              s->group == COMPLETION_ID ? 192 : s->group == LABEL ? 2 : 8,
               (unsigned)s->value.x[0]);
     else {
       fputs("\"bits\":16,\"scale\":11,\"shape\":[", f);
-      if (s->width) fprintf(f, "%u", s->width);
+      if (s->group == MATRIX) fprintf(f, "%u,4", s->width / 4);
+      else if (s->width) fprintf(f, "%u", s->width);
       fputs("],\"raw\":[", f);
       for (j = 0; j < (s->width ? s->width : 1); j++)
         fprintf(f, "%s%d", j ? "," : "", (int)(s->value.x[j]*UNIT));
@@ -473,6 +482,169 @@ static void all_pairs(int print) {
   require(peak < 0.004 && !saturated && !outside && !exp_clips && !norm_clips, "all pairs");
 }
 
+/* Control and decoding. Scan logits left to right, independently of
+ * the guest's tournament. Stop computing immediately at end of sequence. */
+static unsigned argmax(Vector scores) {
+  unsigned i, best = 0;
+  for (i = 1; i < 8; i++) if (scores.x[i] > scores.x[best]) best = i;
+  return best;
+}
+
+typedef struct { unsigned piece[2], length; } Completion;
+
+static Completion decode(int p, unsigned q) {
+  Completion out = {{2, 2}, 0};
+  while (q != 2 && out.length < 2) {
+    Frame past, now;
+    if (p >= 0) past = forward((unsigned)p, NULL);
+    now = forward(q, p < 0 ? NULL : &past);
+    p = (int)q;
+    q = argmax(now.logits);
+    out.piece[out.length++] = q;
+  }
+  return out;
+}
+
+static void generations(Trace *t, int pairs) {
+  static char names[64][4];
+  unsigned i;
+  for (i = 0; i < (pairs ? 64u : 8u); i++) {
+    Completion c = decode(pairs ? (int)(i/8) : -1, i%8);
+    if (pairs) snprintf(names[i], 4, "g%u%u", i/8, i%8);
+    else snprintf(names[i], 4, "g%u", i);
+    scalar(t, names[i], COMPLETION_ID, c.piece[0] + 8*c.piece[1] + 64*c.length);
+  }
+}
+
+static void steering(Trace *t) {
+  Frame p = forward(1, NULL), red = forward(3, &p), blue = forward(5, &p);
+  Vector direction = combine(red.hidden, blue.hidden, -1);
+  Vector offset = scaled(direction, 0.5);
+  Frame early = with_offset(5, &p, &offset);
+  Vector after = combine(blue.hidden, offset, 1);
+  Vector scores = project(HEAD, rms(FINAL_GAIN, after));
+  Completion c = decode(1, 5);
+  record(t, "direction", BLOCK, 4, direction);
+  record(t, "beforeBlock", BLOCK, 4, early.hidden);
+  record(t, "afterBlock", BLOCK, 4, after);
+  record(t, "baseline", LOGITS, 8, blue.logits);
+  record(t, "earlyScores", LOGITS, 8, early.logits);
+  record(t, "steered", LOGITS, 8, scores);
+  scalar(t, "beforeToken", PIECE_ID, argmax(blue.logits));
+  scalar(t, "afterToken", PIECE_ID, argmax(scores));
+  scalar(t, "nextPiece", PIECE_ID, c.piece[0]);
+  scalar(t, "following", PIECE_ID, c.piece[1]);
+  scalar(t, "outputLength", LENGTH_ID, c.length);
+}
+
+/* Compute W - r (r^T W) column by column in the GGUF layout. */
+static Vector clean_matrix(enum Matrix id, Vector r) {
+  const Coefficients *m = &coefficients[id];
+  Vector out = {{0}};
+  unsigned i, j;
+  for (i = 0; i < m->inputs; i++) {
+    Vector col = {{0}};
+    for (j = 0; j < 4; j++) col.x[j] = m->ticks[i+j*m->inputs] / 64.0;
+    col = combine(col, scaled(r, dot(r, col)), -1);
+    for (j = 0; j < 4; j++) out.x[i+j*m->inputs] = col.x[j];
+  }
+  return out;
+}
+
+static void unit_direction(Trace *t) {
+  Frame p = forward(1, NULL), red = forward(3, &p);
+  Vector r = {{0.5, -0.5, 0.5, 0.5}};
+  Vector along = scaled(r, dot(r, red.hidden));
+  Vector residual = combine(red.hidden, along, -1);
+  record(t, "projection", BLOCK, 4, along);
+  record(t, "residual", BLOCK, 4, residual);
+  scalar(t, "remaining", PROBES, dot(r, residual));
+  record(t, "cleanMix", MATRIX, 16, clean_matrix(MIX, r));
+  record(t, "cleanDown", MATRIX, 32, clean_matrix(DOWN, r));
+}
+
+static void boundaries(Trace *t) {
+  Vector h = {{1, 2, -1, 3}}, r = {{0, 1}}, gap = {{1, 0, -1, 3}};
+  Vector extreme = {{HIGH, LOW, 1.0/UNIT, -3.0/UNIT}};
+  Vector v = {{1, -1, 1.0/UNIT, -3.0/UNIT}};
+  Vector change = combine(h, r, -1), parallel = scaled(r, dot(h, r));
+  record(t, "added", BLOCK, 4, change);
+  record(t, "onPositive", BLOCK, 4, dot(h, r) > 0 ? change : h);
+  record(t, "onNegative", BLOCK, 4, -dot(h, r) > 0 ? change : h);
+  record(t, "onTie", BLOCK, 4, dot(gap, r) > 0 ? combine(gap, r, -1) : gap);
+  record(t, "along", BLOCK, 4, parallel);
+  record(t, "removed", BLOCK, 4, combine(h, parallel, -1));
+  record(t, "clipped", BLOCK, 4, combine(extreme, scaled(v, 0.5), 1));
+}
+
+static void one_token(Trace *t) {
+  Vector v = {{0.5, -0.5, 0.5, 0.5}};
+  Frame first = forward(1, NULL), early = with_offset(1, NULL, &v);
+  Vector last = combine(first.hidden, v, 1);
+  record(t, "before", LOGITS, 8, early.logits);
+  record(t, "after", LOGITS, 8, project(HEAD, rms(FINAL_GAIN, last)));
+}
+
+static void singles(Trace *t) { generations(t, 0); }
+static void continuations(Trace *t) { generations(t, 1); }
+
+static void s7_traces(const char *selection) {
+  static const struct {
+    const char *name, *path;
+    void (*run)(Trace *);
+    double limit;
+    unsigned clips;
+  } cases[] = {
+    {"steer", "examples/control.run.json", steering, 0.003, 0},
+    {"unit", "test/s7/unit.run.json", unit_direction, 0.001, 0},
+    {"one", "test/s7/one.run.json", one_token, 0.004, 0},
+    {"control", "test/s7/control.run.json", boundaries, 0.51, 2},
+    {"single", "test/s7/single.run.json", singles, 0, 0},
+    {"pairs", "test/s7/pairs.run.json", continuations, 0, 0}
+  };
+  unsigned n;
+  for (n = 0; n < LENGTH(cases); n++) {
+    Trace fx = {0}, real = {0};
+    double peak = 0, clipped = 0;
+    unsigned i, j, lanes = 0, ranks = 0, outside = 0;
+    if (selection && strcmp(selection, cases[n].name)) continue;
+    saturated = exp_clips = norm_clips = 0;
+    grid = 1;
+    cases[n].run(&fx);
+    if (selection) {
+      emit(stdout, &fx);
+      return;
+    }
+    recorded(&fx, cases[n].path);
+    grid = 0;
+    cases[n].run(&real);
+    require(fx.n == real.n, "S7 reference length");
+    for (i = 0; i < fx.n; i++) {
+      Sample *s = &fx.samples[i], *r = &real.samples[i];
+      if (s->group == PIECE_ID || s->group == LENGTH_ID || s->group == COMPLETION_ID) {
+        require(s->value.x[0] == r->value.x[0], s->name);
+        ranks++;
+        continue;
+      }
+      for (j = 0; j < (s->width ? s->width : 1); j++) {
+        double x = s->value.x[j], y = r->value.x[j];
+        require(isfinite(x) && isfinite(y), "S7 finite observations");
+        if (fabs(x-y) > peak) peak = fabs(x-y);
+        if (fabs(x-clamp(y, LOW, HIGH)) > clipped) clipped = fabs(x-clamp(y, LOW, HIGH));
+        outside += y < LOW || y > HIGH;
+        lanes++;
+      }
+    }
+    printf("s7 %s: lanes=%u ranks=%u max_abs=%.12g max_after_clamp=%.12g "
+           "saturated=%u outside=%u exp_clips=%u norm_clips=%u\n",
+           cases[n].name, lanes, ranks, peak, clipped, saturated, outside, exp_clips, norm_clips);
+    require(peak <= cases[n].limit && saturated == cases[n].clips && outside == cases[n].clips &&
+            !exp_clips && !norm_clips, cases[n].name);
+    if (outside) require(peak == 0.5 && clipped == 0.5/UNIT, "clipped offset and half ticks");
+  }
+  require(!selection, "unknown S7 trace");
+}
+
 int main(int argc, char **argv) {
   Trace fixed = {0}, exact = {0};
   saturated = exp_clips = norm_clips = 0;
@@ -480,14 +652,16 @@ int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--fixtures")) fixtures(&fixed);
   else if (argc == 2 && !strcmp(argv[1], "--record")) emit(stdout, &fixed);
   else if (argc == 2 && !strcmp(argv[1], "--pairs")) all_pairs(1);
+  else if (argc == 3 && !strcmp(argv[1], "--s7")) s7_traces(argv[2]);
   else {
-    require(argc == 1, "usage: reference [--record | --fixtures | --pairs]");
+    require(argc == 1, "usage: reference [--record | --fixtures | --pairs | --s7 GROUP]");
     experiment(&exact, 0);
     recorded(&fixed, "test/s6/forward.run.json");
     compare(&fixed, &exact);
     check_means();
     stress();
     all_pairs(0);
+    s7_traces(NULL);
   }
   return fflush(stdout) || ferror(stdout) ? 1 : 0;
 }

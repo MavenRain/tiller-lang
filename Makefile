@@ -34,11 +34,14 @@ $(BUILD)/langc: $(SOURCES) $(HEADERS) $(SQLITE) Makefile | $(BUILD)
 $(BUILD)/sha3: test/sha3.c src/sha3.c src/sha3.h Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -o $@ test/sha3.c src/sha3.c
 
-$(BUILD)/store: test/store.c src/sha3.c src/sha3.h $(SQLITE) Makefile | $(BUILD)
-	$(TCC) $(CFLAGS) -I$(SQLDIR) -DTEST_BUILD='"$(abspath $(BUILD))"' -DTEST_ROOT='"$(CURDIR)"' -o $@ test/store.c src/sha3.c $(SQLITE)
+$(BUILD)/store: test/store.c src/gguf.c src/gguf.h src/fx.c src/fx.h src/sha3.c src/sha3.h $(SQLITE) Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -I$(SQLDIR) -DTEST_BUILD='"$(abspath $(BUILD))"' -DTEST_ROOT='"$(CURDIR)"' -o $@ test/store.c src/gguf.c src/fx.c src/sha3.c $(SQLITE)
 
 $(BUILD)/gate: test/gate.c Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(BUILD)"' -o $@ $<
+
+$(BUILD)/artifact: test/artifact.c test/coefficients.h src/gguf.c src/gguf.h src/fx.c src/fx.h src/sha3.c src/sha3.h Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(abspath $(BUILD))"' -DTEST_ROOT='"$(CURDIR)"' -o $@ test/artifact.c src/gguf.c src/fx.c src/sha3.c
 
 $(BUILD)/ast: test/ast.c src/lex.c src/parse.c $(HEADERS) | $(BUILD)
 	$(TCC) $(CFLAGS) -o $@ test/ast.c src/lex.c src/parse.c
@@ -67,7 +70,7 @@ $(BUILD)/writer: test/writer.c test/writer.h test/coefficients.h Makefile | $(BU
 	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(BUILD)"' -o $@ test/writer.c
 
 check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(BUILD)/face $(BUILD)/finite $(BUILD)/writer \
-       $(BUILD)/fx $(BUILD)/gguf $(BUILD)/reference
+       $(BUILD)/fx $(BUILD)/gguf $(BUILD)/reference $(BUILD)/artifact
 	$(BUILD)/langc --version
 	$(BUILD)/sha3
 	$(BUILD)/ast
@@ -78,6 +81,7 @@ check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(
 	$(BUILD)/writer
 	$(BUILD)/reference
 	$(BUILD)/gate
+	$(BUILD)/artifact
 	$(BUILD)/store
 
 clean:

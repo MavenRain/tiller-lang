@@ -8,7 +8,7 @@ A total, univalent, cubical language for Representation Engineering on GGUF mode
 
 ## Status
 
-S6 runs a [one-block llama prelude](prelude/llama.tl) on a [synthetic GGUF](docs/GGUF.md#tiny-llama-model). Start with the [editable example](examples/read.tl) and the [execution guide](docs/RUN.md) for mean difference, centered PCA and linear probes. The [kernel](docs/KERNEL.md), [grammar](docs/SYNTAX.md) and [portable store](docs/STORE.md) describe the checked fragment. The S1 fixtures still use undefined names. The [plan](docs/PLAN.md) places control and augmented GGUF output in S7.
+S7 adds [control and generation](prelude/control.tl) to the one-block [llama prelude](prelude/llama.tl). Try [reading](examples/read.tl) and [steering](examples/control.tl) on the [synthetic GGUF](docs/GGUF.md#tiny-llama-model). The [execution guide](docs/RUN.md), [kernel](docs/KERNEL.md), [grammar](docs/SYNTAX.md) and [portable store](docs/STORE.md) describe the checked fragment. The S1 fixtures still use undefined names. Training and LoRA adapters belong to S8 in the [plan](docs/PLAN.md).
 
 ## Commands
 
@@ -20,6 +20,8 @@ S6 runs a [one-block llama prelude](prelude/llama.tl) on a [synthetic GGUF](docs
 | `build/langc fmt --check FILE` | Exits 1 with `FMT_DIFF` if valid source needs formatting |
 | `build/langc [--gguf MODEL] [--prelude LIB] check --json FILE` | One `tiller-check-v1` line with `ok`, `counts` and source diagnostics |
 | `build/langc [--gguf MODEL] [--prelude LIB] run FILE NAME [NAME ...]` | One `tiller-run-v1` line with up to 64 named observations in request order |
+| `build/langc --gguf BASE [--prelude LIB] compile [--bundle\|--control] FILE OUT NAME [NAME ...]` | Write a fresh [augmented GGUF](docs/GGUF.md#augmented-gguf) and report `tiller-compile-v1` |
+| `build/langc [--gguf BASE] run --artifact OUT` | Recheck the graph, verify its commitments and return a `tiller-run-v1` line |
 | `build/langc [--db PATH] add FILE` | Resolve against the store and insert checked definitions |
 | `build/langc [--db PATH] affected FILE` | Check an update read-only and inspect its closure, proposed hashes and counters |
 | `build/langc [--db PATH] update FILE` | Commit all changes together after affected obligations pass |
@@ -45,6 +47,12 @@ database, [add the prelude first](docs/STORE.md#running-the-llama-example).
 The runner returns signed numerators, shape and scale, or a rank and size.
 Check exit status and `ok` before using any output.
 
+For control, supply `--prelude prelude/llama.tl --prelude prelude/control.tl`
+in this order before `check`, `run` or `compile`. Both libraries count
+toward the same source limit. The [default overlay](docs/GGUF.md#augmented-gguf)
+requires the exact base at replay. A bundle carries it. Use a fresh
+destination for every write.
+
 ## Rules for changes
 
 - C sources are C99 and must build with `tcc -Wall -Werror`.
@@ -60,6 +68,8 @@ Check exit status and `ok` before using any output.
 
 - Keep the forward and reading functions in Tiller. Use integer arithmetic after weight decoding. Keep the [C99 reference](test/reference.c) independent of the evaluator. Compare the [labelled trace](test/s6/forward.run.json) and [all 64 token pairs](test/s6/pairs.run.json) byte for byte. Report forward error separately from storage error.
 - Preserve the open arithmetic and [substitution checks](test/s6/shared.tl). Keep `CHECK_FUEL`, the arena cap and the source limits in force. The normal gate requires no external inference library. The optional [llama.cpp measurement](docs/RUN.md#separate-llamacpp-comparison) runs locally.
+- Keep control and greedy decoding in Tiller. Preserve the [zero-gain laws](test/s7/zero.tl), tie order, stop and padding rules, all prompt ranks and independent clipping measurements.
+- Round-trip every output through the bounded GGUF reader. Keep the independent commitment and mutation checks in [test/artifact.c](test/artifact.c). Recheck the [upstream conventions](docs/GGUF.md#llamacpp-conventions) before changing vector or adapter formats.
 
 ## Funding
 

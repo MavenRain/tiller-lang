@@ -232,10 +232,11 @@ writing any source.
 
 ## Prelude and execution
 
-S6 keeps the grammar unchanged. The optional `--prelude LIB` follows
-`--gguf MODEL` when both are present. For `check` and `run`, read LIB,
-append LF unless it is empty or already ends in LF, and read FILE into
-the same buffer. The combined input, including the separator, is bounded
+S7 keeps the grammar unchanged. Up to two consecutive `--prelude LIB`
+options follow `--gguf MODEL` when present. For `check`, source `run`
+and `compile`, read each LIB in order, append LF unless it is empty or
+already ends in LF, and read FILE into the same buffer. The combined
+input, including the separators, is bounded
 by 1 MiB. Locations and counts are for that buffer. All names obey
 ordinary declaration order and uniqueness. Format each source separately.
 
@@ -243,6 +244,11 @@ ordinary declaration order and uniqueness. Format each source separately.
 one [tiller-run-v1 line](RUN.md#source-executor). Observations are
 requested by name after checking the whole source. Selection does not
 change the program or the store.
+
+`compile [--bundle|--control] FILE OUT NAME [NAME ...]` needs a base
+model and selects closed observations by the same rules. The compiled
+entry point has no free inputs. `run --artifact OUT` accepts neither
+preludes nor a second selection. See [the format and refusals](GGUF.md#augmented-gguf).
 
 ## Checks and refusals
 

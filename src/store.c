@@ -451,6 +451,16 @@ static void diagnostic(Store *s) {
           e->message, e->hint);
 }
 
+void release_memory(Store *s) {
+  while (s->memory) {
+    Memory *m = s->memory;
+    s->memory = m->next;
+    free(m->allocation);
+    free(m);
+  }
+  s->bytes = 0;
+}
+
 static int run(Store *s, const char *path) {
   if (!setjmp(s->stop)) transaction(s, path);
   sqlite3_finalize(s->statement);
@@ -464,12 +474,7 @@ static int run(Store *s, const char *path) {
   free_program(&s->program);
   free_program(&s->input);
   free(s->source);
-  while (s->memory) {
-    Memory *m = s->memory;
-    s->memory = m->next;
-    free(m->allocation);
-    free(m);
-  }
+  release_memory(s);
   return s->status;
 }
 

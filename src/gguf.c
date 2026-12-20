@@ -79,9 +79,17 @@ static int key_name(Slice key) {
 }
 
 static int key_order(const void *x, const void *y) {
-  const Slice *a = x, *b = y;
-  int cmp = memcmp(a->p, b->p, a->n < b->n ? a->n : b->n);
-  return cmp ? cmp : (a->n > b->n) - (a->n < b->n);
+  const Metadata *a = x, *b = y;
+  size_t n = a->key_length, m = b->key_length;
+  int cmp = memcmp(a->key, b->key, n < m ? n : m);
+  return cmp ? cmp : (n > m) - (n < m);
+}
+
+const Metadata *gguf_field(const Model *m, const char *key) {
+  Metadata query = {0};
+  query.key = (const unsigned char *)key;
+  query.key_length = strlen(key);
+  return m->field_count ? bsearch(&query, m->fields, m->field_count, sizeof(query), key_order) : NULL;
 }
 
 static int charge(Reader *r, uint64_t n) {
@@ -116,17 +124,26 @@ static int values(Reader *r, uint64_t tag, uint64_t n, unsigned depth) {
   return 1;
 }
 
-static int metadata(Reader *r, Slice *keys, size_t count) {
+static int metadata(Reader *r, Metadata *keys, size_t count) {
   size_t i;
   for (i = 0; i < count; i++) {
     uint64_t type, a;
-    if (!string(r, keys + i, 65535) || !key_name(keys[i]) || !number(r, 4, &type))
+    Slice key;
+    size_t start;
+    keys[i].offset = r->pos;
+    if (!string(r, &key, 65535) || !key_name(key) || !number(r, 4, &type))
       return 0;
-    if (keys[i].n == 17 && !memcmp(keys[i].p, "general.alignment", 17)) {
+    start = r->pos;
+    if (key.n == 17 && !memcmp(key.p, "general.alignment", 17)) {
       if (type != 4 || !charge(r, 1) || !number(r, 4, &a) ||
           a < 8 || a > 4096 || (a & (a - 1))) return 0;
       r->alignment = (unsigned)a;
     } else if (!values(r, type, 1, 0)) return 0;
+    keys[i].key = key.p;
+    keys[i].key_length = key.n;
+    keys[i].tag = (unsigned)type;
+    keys[i].value = r->data + start;
+    keys[i].length = r->pos - start;
   }
   qsort(keys, count, sizeof(*keys), key_order);
   for (i = 1; i < count; i++) if (!key_order(keys + i - 1, keys + i)) return 0;
@@ -194,6 +211,7 @@ static ModelIssue payloads(Reader *r, Model *m) {
     const unsigned char *pad = take(r, 1);
     if (!pad || *pad) return MODEL_FORMAT;
   }
+  m->data_start = r->pos;
   available = r->length - r->pos;
   qsort(m->items, m->count, sizeof(Weight), offset_order);
   for (i = 0; i < m->count; i++) {
@@ -221,13 +239,13 @@ ModelIssue gguf_parse(Model *m, const unsigned char *bytes, size_t length) {
       !number(&r, 8, &tensors) || tensors > RECORDS ||
       !number(&r, 8, &count) || count > RECORDS) return MODEL_FORMAT;
   if (count) {
-    Slice *keys = calloc((size_t)count, sizeof(Slice));
-    int ok;
-    if (!keys) return MODEL_OOM;
-    ok = metadata(&r, keys, (size_t)count);
-    free(keys);
-    if (!ok) return MODEL_FORMAT;
+    m->fields = calloc((size_t)count, sizeof(*m->fields));
+    if (!m->fields) return MODEL_OOM;
+    if (!metadata(&r, m->fields, (size_t)count)) return MODEL_FORMAT;
   }
+  m->field_count = (size_t)count;
+  m->alignment = r.alignment;
+  m->metadata_end = m->info_end = m->data_start = r.pos;
   m->source = bytes;
   m->length = length;
   if (!tensors) return MODEL_OK;
@@ -238,6 +256,7 @@ ModelIssue gguf_parse(Model *m, const unsigned char *bytes, size_t length) {
     ModelIssue result = descriptor(&r, &m->items[i]);
     if (result != MODEL_OK) return result;
   }
+  m->info_end = r.pos;
   return payloads(&r, m);
 }
 
@@ -259,6 +278,7 @@ ModelIssue gguf_load(Model *m, const char *file) {
 
 void gguf_free(Model *m) {
   free(m->items);
+  free(m->fields);
   free(m->owned);
   memset(m, 0, sizeof(*m));
 }

@@ -1,6 +1,7 @@
 /* Drive real CLI processes. Open SQLite independently after each command.
  * All writes are confined to a fresh directory under the test build. */
 #define _POSIX_C_SOURCE 200809L
+#include "../src/gguf.h"
 #include "../src/sha3.h"
 #include <sqlite3.h>
 #include <errno.h>
@@ -107,12 +108,14 @@ static void unchanged(const char *path, const char *before) {
   require(!strcmp(before, after), path);
 }
 
-static void invoke(int status, const char *command, const char *a, const char *b) {
+static void invoke_with_outputs(int status, const char *command, const char *a, const char *b,
+                                const char *first, const char *second) {
   /* A later failure can name the subject after the caller's buffer is gone. */
   static char named[8192];
   char buf[8192];
   const char *args[11];
-  int n = 0, result, plain = !strcmp(command, "check") || !strcmp(command, "fmt");
+  int n = 0, result, plain = !strcmp(command, "check") || !strcmp(command, "fmt") ||
+                            !strcmp(command, "run") || !strcmp(command, "compile");
   size_t len;
   pid_t child;
   FILE *f;
@@ -135,6 +138,8 @@ static void invoke(int status, const char *command, const char *a, const char *b
   }
   args[n++] = a;
   if (b) args[n++] = b;
+  if (first) args[n++] = first;
+  if (second) args[n++] = second;
   args[n] = NULL;
   child = fork();
   require(child >= 0, "fork");
@@ -156,6 +161,10 @@ static void invoke(int status, const char *command, const char *a, const char *b
   require(len > 1 && strchr(reply, '\n') == reply + len - 1, "one JSON line");
   scalar("SELECT json_valid(?1)", 1);
   scalar("SELECT json_extract(?1,'$.ok')", status == 0);
+}
+
+static void invoke(int status, const char *command, const char *a, const char *b) {
+  invoke_with_outputs(status, command, a, b, NULL, NULL);
 }
 
 #define S4(name) "test/s4/" name ".tl"
@@ -776,6 +785,10 @@ static void inference_store(void) {
   checksum(db, before);
   invoke(0, "affected", "test/s6/revised.tl", NULL);
   CHECK("dry_run", 1);
+  CHECK("counts.affected", 38);
+  CHECK("counts.rechecked", 37);
+  CHECK("counts.relinked", 1);
+  CHECK("counts.cache_hits", 109);
   CHECK("counts.tests", 1);
   CHECK("counts.proofs", 2);
   scalar("SELECT count(*) FROM json_each(?1,'$.definitions') WHERE "
@@ -831,6 +844,81 @@ static void inference_store(void) {
   CHECK("counts.tests", 3);
   verify_contents();
   round_trip_model(LLAMA);
+  require(!remove(db), db);
+}
+
+static void compile_export(void) {
+  char trace[DIGEST_SIZE], before[DIGEST_SIZE], hash[DIGEST_SIZE];
+  const Metadata *ir;
+  Model m = {0};
+  checksum(db, before);
+  invoke(0, "export", "entry", NULL);
+  external = "entry/model.gguf";
+  invoke_with_outputs(0, "run", "entry/tiller.tl", NULL, "steered", "generated");
+  checksum("out", trace);
+  invoke_with_outputs(0, "compile", "entry/tiller.tl", "entry.gguf", "steered", "generated");
+  CHECK("outputs", 2);
+  require(gguf_load(&m, "entry.gguf") == MODEL_OK, "read exported entry");
+  ir = gguf_field(&m, "tiller.program.ir");
+  require(ir && ir->tag == 9 && ir->length > 12+8+2*68 &&
+          !memcmp(ir->value+12, "TIR1", 4), "entry graph");
+  hash_of("SELECT hash FROM names WHERE name='steered'", hash);
+  require(!memcmp(ir->value+24, hash, 64), "first root agrees with store");
+  hash_of("SELECT hash FROM names WHERE name='generated'", hash);
+  require(!memcmp(ir->value+24+68, hash, 64), "second root agrees with store");
+  gguf_free(&m);
+  invoke(0, "run", "--artifact", "entry.gguf");
+  unchanged("out", trace);
+  external = NULL;
+  unchanged(db, before);
+  require(!remove("entry.gguf") && !remove("entry/model.gguf") &&
+          !remove("entry/tiller.tl") && !remove("entry"), "remove entry files");
+}
+
+static void control_store(void) {
+  char before[DIGEST_SIZE], old[DIGEST_SIZE], proposed[DIGEST_SIZE], actual[DIGEST_SIZE];
+  db = "control.db";
+  external = LLAMA;
+  invoke(0, "add", PRELUDE, NULL);
+  external = NULL;
+  invoke(0, "add", TEST_ROOT "/prelude/control.tl", NULL);
+  CHECK("counts.affected", 41);
+  invoke(0, "add", "test/s7/zero.tl", NULL);
+  CHECK("counts.tests", 2);
+  invoke(0, "add", TEST_ROOT "/examples/control.tl", NULL);
+  CHECK("counts.tests", 4);
+  invoke(0, "add", "test/s6/store.tl", NULL);
+  hash_of("SELECT hash FROM names WHERE name='direction'", old);
+  external = EDIT;
+  rejected("update", "test/s0/empty.tl", 1, "PATH_BOUNDARY", "headMatches");
+  checksum(db, before);
+  invoke(0, "affected", "test/s6/revised.tl", NULL);
+  CHECK("dry_run", 1);
+  CHECK("counts.tests", 7);
+  CHECK("counts.proofs", 2);
+  scalar("SELECT count(*) FROM json_each(?1,'$.definitions') WHERE "
+         "value->>'name' IN ('generated','steered','unchangedPair','unchangedSingle','sameHead')", 5);
+  hash_of("SELECT value->>'hash' FROM json_each(?1,'$.definitions') "
+          "WHERE value->>'name'='direction'", proposed);
+  require(strcmp(old, proposed) != 0, "pin reaches contrast passes");
+  unchanged(db, before);
+  invoke(0, "update", "test/s6/revised.tl", NULL);
+  CHECK("counts.tests", 7);
+  CHECK("counts.proofs", 2);
+  external = NULL;
+  scalar("SELECT count(*) FROM model", 1);
+  hash_of("SELECT hash FROM names WHERE name='direction'", actual);
+  require(!strcmp(actual, proposed), "preview predicts control identity");
+  QUERY("history", "generated");
+  RESULTS(2);
+  QUERY("history", "greedy");
+  RESULTS(1);
+  audit_changes();
+  invoke(0, "rename", "direction", "contrastDirection");
+  scalar("SELECT count(*) FROM audit", 1);
+  verify_contents();
+  compile_export();
+  round_trip_model(EDIT);
   require(!remove(db), db);
 }
 
@@ -922,10 +1010,12 @@ int main(void) {
   earlier();
   legacy_store();
   inference_store();
+  control_store();
   require(!remove("out") && !remove("err") && !remove("view") && !remove("copy"), "cleanup");
   require(!chdir(root) && !remove(dir), "remove test directory");
   puts("s4 store: queries, aliases, one-row rename, rollback, cache and round trips ok");
   puts("s5 store: model pin, reopen, rebind, rollback, round trips and S4 upgrade ok");
   puts("s6 store: forward pass, model and type changes, rollback and reading export ok");
+  puts("s7 store: control, generation, joint edit, one-row rename and export ok");
   return 0;
 }

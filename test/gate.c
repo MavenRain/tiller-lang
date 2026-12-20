@@ -6,13 +6,17 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifdef __APPLE__
+extern char *mkdtemp(char *);
+#endif
+
 #define LANGC TEST_BUILD "/langc"
 #define OUT TEST_BUILD "/out"
 #define ERR TEST_BUILD "/err"
 #define ONCE TEST_BUILD "/once.tl"
 #define SAMPLE TEST_BUILD "/sample.tl"
 
-static const char *current, *model, *prelude;
+static const char *current, *model, *prelude, *extension;
 
 static void require(int ok, const char *what) {
   if (!ok) {
@@ -59,7 +63,9 @@ static const char *verb_of(const char *const *args) {
 
 static void command(const char *const *args, int want, const char *out, const char *diagnostic) {
   int status;
-  pid_t child = fork();
+  pid_t child;
+  require(!fflush(stdout), "flush before fork");
+  child = fork();
   require(child >= 0, "fork");
   if (child == 0) {
     /* A read-only descriptor lets us exercise failed writes on POSIX. */
@@ -75,7 +81,7 @@ static void command(const char *const *args, int want, const char *out, const ch
 
 static void run(const char *verb, const char *flag, const char *file, int want,
                 const char *out, const char *diagnostic) {
-  const char *args[9] = {"langc"};
+  const char *args[11] = {"langc"};
   int n = 1;
   if (!strcmp(verb, "check")) {
     if (model) {
@@ -85,6 +91,10 @@ static void run(const char *verb, const char *flag, const char *file, int want,
     if (prelude) {
       args[n++] = "--prelude";
       args[n++] = prelude;
+    }
+    if (extension) {
+      args[n++] = "--prelude";
+      args[n++] = extension;
     }
   }
   args[n++] = verb;
@@ -610,6 +620,73 @@ static void prelude_cases(void) {
   trace_cases();
 }
 
+#define CONTROL "prelude/control.tl"
+#define S7(name) CASE("test/s7/" name, "test/s7/" name ".tl", "")
+#define CONTROL_RUN "langc", "--gguf", LLAMA, "--prelude", LIB, "--prelude", CONTROL, "run"
+
+static void control_cases(void) {
+  char dir[] = TEST_BUILD "/bind-XXXXXX";
+  char vector[sizeof(dir)+20];
+  const char *compile[] = {"langc", "--gguf", LLAMA, "--prelude", LIB, "--prelude", CONTROL,
+    "compile", "--control", "examples/control.tl", vector, "direction", NULL};
+  const char *replay[] = {"langc", "--gguf", LLAMA, "run", "--artifact", vector, NULL};
+  const char *example[] = {CONTROL_RUN, "examples/control.tl", "direction", "beforeBlock",
+    "afterBlock", "baseline", "earlyScores", "steered", "beforeToken", "afterToken",
+    "nextPiece", "following", "outputLength", NULL};
+  const char *edges[] = {CONTROL_RUN, "test/s7/control.tl", "added", "onPositive",
+    "onNegative", "onTie", "along", "removed", "clipped", NULL};
+  const char *unit[] = {CONTROL_RUN, "test/s7/unit.tl", "projection", "residual",
+    "remaining", "cleanMix", "cleanDown", NULL};
+  const char *one[] = {CONTROL_RUN, "test/s7/one.tl", "before", "after", NULL};
+  const char *prompts[74] = {CONTROL_RUN, "test/s7/prompts.tl"};
+  char ids[64][4];
+  int i, pairs;
+  model = prelude = NULL;
+  S7("open");
+  CASE("test/s7/distinct", "test/s7/distinct.tl", "PATH_BOUNDARY 6:152");
+  model = TEST_BUILD "/tiny.gguf";
+  S7("portable");
+  model = LLAMA;
+  prelude = LIB;
+  CASE("prelude/control", CONTROL, "");
+  extension = CONTROL;
+  S7("control");
+  S7("zero");
+  S7("unit");
+  S7("one");
+  S7("greedy");
+  S7("prompts");
+  CASE("examples/control", "examples/control.tl", "");
+  require(mkdtemp(dir) != NULL, "make control directory");
+  snprintf(vector, sizeof(vector), "%s/vector.gguf", dir);
+  command(compile, 0, OUT, "");
+  command(replay, 0, OUT, "");
+  output(OUT, "\"raw\":[3190,1566,-1559,899]");
+  model = vector;
+  prelude = extension = NULL;
+  S7("direction");
+  require(!remove(vector) && !rmdir(dir), "remove control fixture");
+  verify_totals("s7", 11, 1668, 23, 23, 1);
+  model = prelude = extension = NULL;
+  command(example, 0, OUT, "");
+  same(OUT, "examples/control.run.json");
+  command(edges, 0, OUT, "");
+  same(OUT, "test/s7/control.run.json");
+  command(unit, 0, OUT, "");
+  same(OUT, "test/s7/unit.run.json");
+  command(one, 0, OUT, "");
+  same(OUT, "test/s7/one.run.json");
+  for (pairs = 0; pairs <= 1; pairs++) {
+    for (i = 0; i < (pairs ? 64 : 8); i++) {
+      if (pairs) snprintf(ids[i], 4, "g%d%d", i / 8, i % 8);
+      else snprintf(ids[i], 4, "g%d", i);
+      prompts[9+i] = ids[i];
+    }
+    command(prompts, 0, OUT, "");
+    same(OUT, pairs ? "test/s7/pairs.run.json" : "test/s7/single.run.json");
+  }
+}
+
 int main(void) {
   CASE("test/s1/laws", "test/s1/laws.tl", "NAME_UNKNOWN 2:16");
   CASE("test/s0/empty", "test/s0/empty.tl", "");
@@ -666,5 +743,7 @@ int main(void) {
   require(!fflush(stdout), "gate progress");
   prelude_cases();
   puts("s6 gate: forward trace, reading, limits and output refusals ok");
+  control_cases();
+  puts("s7 gate: control, clipping and all 72 greedy prompts ok");
   return 0;
 }

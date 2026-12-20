@@ -148,7 +148,7 @@ to check a term. Nothing about the evaluator's temporary cache is
 serialized. A previously checked S5 definition keeps its identity.
 
 An S5 checker may refuse new proofs or exhaust its fuel on the prelude.
-Use S6 for a store containing S6 programs. To move back to an earlier
+Use S6 or newer for a store containing S6 programs. To move back to an earlier
 checker, export and check in a fresh store with the intended binary.
 The existing version 1 upgrade rule remains in force.
 
@@ -174,6 +174,43 @@ callers of `forward`. The [store example](../test/s6/store.tl) also
 mentions a weight inside the type of `sameHead` and takes a path in
 a family indexed by the computed output. Both proofs run again. The
 old identities remain queryable. Only the new GGUF bytes are current.
+
+## Control and compiled entries
+
+S7 uses the same application ID, schema, canonical tokens and cache
+verdicts. The new [zero-offset reductions](KERNEL.md#tables-and-open-evaluation)
+preserve old equalities. Use S7 for proofs relying on them. A numeric
+comparison memo lasts only as long as its kernel arena.
+
+```text
+build/langc --gguf build/llama.gguf --db build/control.db add prelude/llama.tl
+build/langc --db build/control.db add prelude/control.tl
+build/langc --db build/control.db add test/s7/zero.tl
+build/langc --db build/control.db add examples/control.tl
+build/langc --db build/control.db add test/s6/store.tl
+build/langc --gguf build/llama-edit.gguf --db build/control.db affected test/s6/revised.tl
+build/langc --gguf build/llama-edit.gguf --db build/control.db update test/s6/revised.tl
+build/langc --db build/control.db export build/control-view
+build/langc --gguf build/control-view/model.gguf compile build/control-view/tiller.tl build/control-entry.gguf steered generated
+build/langc --gguf build/control-view/model.gguf run --artifact build/control-entry.gguf
+```
+
+The [regression](../test/store.c) rejects the model edit alone. The
+joint preview checks seven tests and two proofs, reaches both contrast
+passes and the reference in the type of `sameHead`, and leaves the
+database unchanged. Updating yields the predicted `direction` identity,
+two versions of `generated` and one of the model-independent `greedy`.
+Renaming `direction` changes one name row. The export includes the one
+current model. After the rename the regression compiles the export,
+matches both entry hashes against the database and checks that replay
+returns the same trace as the exported source.
+
+Compilation uses the same reference resolution and content hashes in
+memory. It opens no database and adds no history. The
+[entry root](GGUF.md#version-1-fields) covers an ordered graph, so it
+can represent several outputs. Even a single output has a separate
+definition hash within that graph. Replay verifies the exact pinned
+model independently of any store update.
 
 ## What is hashed
 

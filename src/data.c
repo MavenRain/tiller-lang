@@ -350,6 +350,10 @@ Value *specialize_data(Kernel *k, Value *v, Assignment *env) {
 int same_data(Kernel *k, Value *a, Value *b) {
   Operation *x = a->as.suspended.op, *y = b->as.suspended.op;
   unsigned i;
+  /* A logit graph revisits pairs of shared subexpressions. Both nodes
+   * live in the file arena and substitution makes new nodes. Remember
+   * only a completed equality, never a pending comparison or mismatch. */
+  if (a->as.suspended.compared == b) return 1;
   if (x->kind != y->kind || x->n != y->n || x->label != y->label ||
       x->length != y->length || x->left != y->left || x->right != y->right ||
       !convert(k, x->q->type, y->q->type)) return 0;
@@ -360,6 +364,7 @@ int same_data(Kernel *k, Value *a, Value *b) {
     if (x->tests[i] != y->tests[i]) return 0;
   for (i = 0; i < x->n; i++)
     if (!convert(k, a->as.suspended.args[i], b->as.suspended.args[i])) return 0;
+  if (x->kind == NUMERIC) a->as.suspended.compared = b;
   return 1;
 }
 

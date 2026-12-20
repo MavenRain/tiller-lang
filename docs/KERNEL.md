@@ -371,6 +371,13 @@ reductions used in the [prelude](../prelude/llama.tl).
   arguments. [Different coordinates](../test/s6/unequal.tl) still fail.
   Other open laws may remain undecided and fail conversion.
 
+S7 reduces x + 0, 0 + x and x - 0 to x on a known scalar zero.
+The layout check precedes evaluation. The other operand is already
+in range, so no rounding or clipping can change any specialization.
+The [open lane law](../test/s7/open.tl) uses all three forms. Together
+with zero multiplication these reductions discharge [zero control](../test/s7/zero.tl)
+at both layer choices without enumerating activation vectors.
+
 ### Sharing a numeric computation
 
 Open operations can contain many references to a single operand. For
@@ -395,6 +402,17 @@ memo itself is arena storage. The [sharing laws](../test/s6/shared.tl)
 apply the same expression in different scopes with opposite inputs.
 This scratch state has no store encoding.
 
+Conversion of shared numeric expressions also revisits pairs of
+suspended nodes. After a successful structural comparison, a numeric
+node can remember the exact other node in the same arena. The
+comparison checks operations, literal parameters, layouts and operands
+before recording success. The two immutable expressions keep their
+identities until the arena is released. Specialization produces a new
+expression when operands change. A hit still enters conversion and
+spends fuel. Pending or failed comparisons never count as equality.
+The [negative case](../test/s7/distinct.tl) changes the right operand
+after a successful comparison with the same left operand.
+
 ## Bounds and progress
 
 The checker allows 200,000 units per definition and at most 384 active
@@ -417,12 +435,20 @@ axis can support ordinary enumeration as a parameter or state up to
 256 classes, subject to the other signature bounds. Each compact
 record still has at most 32 independent tests. Its depth is one.
 The numeric rules use the same arena, fuel and depth limits. S6 retains
-all these limits. A prelude and input together are one file for this
+all these limits. Up to two preludes and input are one file for this
 purpose. The largest model tensor in the [forward pass](RUN.md) has
 32 lanes. The 64 ordered pairs fit in one [checked program](../test/s6/pairs.tl).
 The C executor only reads concrete checked values and performs no
 additional substitution after checking. The output limit is 64 named
 observations.
+
+S7 keeps these bounds for control and generation. A completion has
+8 times 8 times 3 = 192 classes, covering two pieces and a length.
+[Artifact execution](GGUF.md#augmented-gguf) checks the dependency
+closure from source in a fresh kernel with the verified base snapshot.
+It accepts no serialized proof verdict. Regenerating and comparing
+the full encoding checks the entry hashes, layouts and derived tensors
+against these values before returning any observations.
 
 A syntax failure prevents typing the file. Otherwise the first failing
 definition leaves a checked prefix. Each completed definition counts

@@ -1,0 +1,23 @@
+-- Move the final blue state toward red. Inspect both sites and decode.
+def prefix : Token := token (make Piece begin)
+def redId : Token := token (make Piece red)
+def blueId : Token := token (make Piece blue)
+def direction : Vec := contrast prefix redId prefix blueId
+def blueState : Vec := capture prefix blueId
+def redState : Vec := capture prefix redId
+def strength : F := half one
+def beforeBlock : Vec := steer inputLayer direction strength prefix blueId
+def afterBlock : Vec := steer outputLayer direction strength prefix blueId
+def baseline : Logits := forward prefix blueId
+def earlyScores : Logits := controlled inputLayer direction strength prefix blueId
+def steered : Logits := controlled outputLayer direction strength prefix blueId
+def beforeToken : Piece := greedy baseline
+def afterToken : Piece := greedy steered
+def test twoPass : Path Vec direction (tensor [Vec] {fx [F] 3190, fx [F] 1566, fx [F] -1559, fx [F] 899}) := refl
+def test fullStrength : Path Vec (steer outputLayer direction one prefix blueId) redState := refl
+def test atInput : Path Vec beforeBlock (block (embed prefix) (inject (embed blueId) direction strength)) := refl
+def test atOutput : Path Vec afterBlock (tensor [Vec] {fx [F] 523, fx [F] -151, fx [F] -12, fx [F] 251}) := refl
+def generated : Completion := generate (make Piece begin) (make Piece blue)
+def nextPiece : Piece := firstGenerated generated
+def following : Piece := secondGenerated generated
+def outputLength : Length := generatedLength generated

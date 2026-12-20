@@ -56,8 +56,7 @@ static void observation(const Value *v) {
   putchar(']');
 }
 
-int write_trace(const Kernel *k, Program *p, int count, char **names) {
-  const Value *values[TRACE_LIMIT];
+int select_values(const Kernel *k, Program *p, int count, char **names, const Value **values) {
   int i;
   if (count < 1 || count > TRACE_LIMIT) {
     p->error.code = "RUN_COUNT";
@@ -81,6 +80,11 @@ int write_trace(const Kernel *k, Program *p, int count, char **names) {
       return i + 1;
     }
   }
+  return 0;
+}
+
+void print_trace(int count, char **names, const Value *const *values) {
+  int i;
   fputs("{\"schema\":\"tiller-run-v1\",\"ok\":true,\"trace\":[", stdout);
   for (i = 0; i < count; i++) {
     /* Only verified source identifiers reach this point. */
@@ -89,5 +93,11 @@ int write_trace(const Kernel *k, Program *p, int count, char **names) {
     putchar('}');
   }
   puts("],\"diagnostics\":[]}");
-  return 0;
+}
+
+int write_trace(const Kernel *k, Program *p, int count, char **names) {
+  const Value *values[TRACE_LIMIT];
+  int at = select_values(k, p, count, names, values);
+  if (!p->error.code) print_trace(count, names, values);
+  return at;
 }
