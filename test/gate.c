@@ -742,6 +742,183 @@ static void training_cases(void) {
   model = prelude = extension = NULL;
 }
 
+/* Exercise proof files through the actual CLI. All paths below are private
+ * to this test. A verified output line is also a standalone run claim. */
+static void flip(const char *file, long at) {
+  FILE *f = fopen(file, "r+b");
+  int old;
+  require(f && !fseek(f, at, SEEK_SET) && (old = fgetc(f)) != EOF, "read mutation byte");
+  require(!fseek(f, at, SEEK_SET) && fputc(old ^ 1, f) != EOF && !fclose(f),
+          "write mutation byte");
+}
+
+static void receipt_field(const char *field, char value[65]) {
+  char line[2048], *pos;
+  FILE *f = fopen(OUT, "rb");
+  require(f && fgets(line, sizeof(line), f) && !fclose(f), "read proof receipt");
+  pos = strstr(line, field);
+  require(pos != NULL, field);
+  pos += strlen(field);
+  require(strspn(pos, "0123456789abcdef") == 64 && pos[64] == '"', "digest format");
+  memcpy(value, pos, 64);
+  value[64] = 0;
+}
+
+#define READ_ARGS "--gguf", LLAMA, "--prelude", LIB
+#define READ_NAMES "hidden", "score", "threshold", "vote"
+#define READ_ENTRY "examples/read.tl"
+#define TINY_ARGS "--gguf", TEST_BUILD "/tiny.gguf"
+
+/* Change one byte in a small copy, keeping the JSON or GGUF valid. */
+static void edited_copy(const char *from, const char *to, const char *word, char initial) {
+  unsigned char buf[2048];
+  size_t i, n, length = strlen(word);
+  FILE *f = fopen(from, "rb");
+  require(f != NULL, from);
+  n = fread(buf, 1, sizeof(buf), f);
+  require(n < sizeof(buf) && !ferror(f) && !fclose(f), "read fixture");
+  for (i = 0; i+length <= n; i++) if (!memcmp(buf+i, word, length)) break;
+  require(i+length <= n && buf[i] != (unsigned char)initial, "find fixture byte");
+  buf[i] = (unsigned char)initial;
+  f = fopen(to, "wb");
+  require(f && fwrite(buf, 1, n, f) == n && !fclose(f), "write changed fixture");
+}
+
+static void fixture_bindings(const char *proof, const char *claim, const char *caption) {
+  const char *bad_claim[] = {"langc", TINY_ARGS, "verify", "--claim", claim, "test/s9/model.tl",
+                            proof, "product", "score", "vote", NULL};
+  const char *run_other[] = {"langc", "--gguf", caption, "run", "test/s9/model.tl",
+                            "product", "score", "vote", NULL};
+  const char *check_other[] = {"langc", "--gguf", caption, "verify", "--claim",
+                              "test/s9/model.run.json", "test/s9/model.tl", proof,
+                              "product", "score", "vote", NULL};
+  edited_copy("test/s9/model.run.json", claim, "864]", '7');
+  command(bad_claim, 1, OUT, "PROOF_CLAIM");
+  edited_copy(TEST_BUILD "/tiny.gguf", caption, "tiller ", 'T');
+  command(run_other, 0, OUT, "");
+  same(OUT, "test/s9/model.run.json");
+  command(check_other, 1, OUT, "PROOF_STATEMENT");
+  require(!remove(caption), "remove adjusted model");
+}
+
+static void repeated_names(const char *proof) {
+  const char *args[70] = {"langc", "prove", "test/s9/edges.tl", proof};
+  unsigned i;
+  for (i = 4; i < 68; i++) args[i] = "operations";
+  command(args, 0, OUT, "");
+  args[1] = "verify";
+  command(args, 0, OUT, "");
+  output(OUT, "\"outputs\":64,");
+  args[68] = "operations";
+  command(args, 1, OUT, "RUN_COUNT");
+  args[67] = NULL;
+  command(args, 1, OUT, "PROOF_STATEMENT");
+  require(!remove(proof), "remove proof of repeated observations");
+}
+
+static void proof_cases(void) {
+  char dir[] = TEST_BUILD "/proof-XXXXXX";
+  char proof[sizeof(dir)+24], second[sizeof(proof)], claim[sizeof(proof)], image[sizeof(proof)];
+  char caption[sizeof(proof)];
+  char root[65], manifest[65], statement[65], output_hash[65];
+  const char *read[] = {"langc", READ_ARGS, "run", READ_ENTRY, READ_NAMES, NULL};
+  const char *compile[] = {"langc", READ_ARGS, "compile", READ_ENTRY, image, READ_NAMES, NULL};
+  const char *prove[] = {"langc", READ_ARGS, "prove", READ_ENTRY, proof, READ_NAMES, NULL};
+  const char *verify[] = {"langc", READ_ARGS, "verify", "--claim", claim,
+                          READ_ENTRY, proof, READ_NAMES, NULL};
+  const char *other[] = {"langc", "--gguf", TEST_BUILD "/llama-edit.gguf", "--prelude", LIB,
+                         "verify", READ_ENTRY, proof, READ_NAMES, NULL};
+  const char *reordered[] = {"langc", READ_ARGS, "verify", READ_ENTRY, proof,
+                             "hidden", "threshold", "score", "vote", NULL};
+  const char *extra[] = {"langc", READ_ARGS, "--prelude", "test/s1/comments.tl",
+                         "verify", READ_ENTRY, proof, READ_NAMES, NULL};
+  const char *verify_edges[] = {"langc", "verify", "test/s9/edges.tl", second, "operations", NULL};
+  const char *bad_entry[] = {"langc", "prove", "test/s9/edges.tl", second, "F", NULL};
+  const char *bad_name[] = {"langc", "verify", "test/s9/edges.tl", second, "nop", NULL};
+  const char *bad_law[] = {"langc", "prove", "test/s9/wrong.tl", second, "half", NULL};
+  const char *none[] = {"langc", "prove", "test/s9/edges.tl", second, NULL};
+  const char *edges[] = {"langc", "prove", "test/s9/edges.tl", second, "operations", NULL};
+  const char *slopes[] = {"langc", "prove", "test/s8/tables.tl", second, "pull", NULL};
+  const char *check_slopes[] = {"langc", "verify", "--claim", "test/s8/tables.run.json",
+                                "test/s8/tables.tl", second, "pull", NULL};
+  const char *fixture[] = {"langc", TINY_ARGS, "prove", "test/s9/model.tl", second,
+                           "product", "score", "vote", NULL};
+  const char *check_fixture[] = {"langc", TINY_ARGS, "verify", "--claim", "test/s9/model.run.json",
+                                 "test/s9/model.tl", second, "product", "score", "vote", NULL};
+  const char *q8[] = {"langc", TINY_ARGS, "prove", "test/s5/blocks.tl", second, "decoded", NULL};
+  const char *check_q8[] = {"langc", TINY_ARGS, "verify", "test/s5/blocks.tl", second, "decoded", NULL};
+  FILE *f;
+  current = "S9 proof CLI";
+  require(mkdtemp(dir) != NULL, "fresh proof directory");
+  snprintf(caption, sizeof(caption), "%s/caption.gguf", dir);
+  snprintf(proof, sizeof(proof), "%s/reading.tpf", dir);
+  snprintf(second, sizeof(second), "%s/other.tpf", dir);
+  snprintf(claim, sizeof(claim), "%s/run.json", dir);
+  snprintf(image, sizeof(image), "%s/reading.gguf", dir);
+  command(read, 0, claim, "");
+  command(compile, 0, OUT, "");
+  receipt_field("\"program_root\":\"", root);
+  receipt_field("\"weights_commitment\":\"", manifest);
+  command(prove, 0, OUT, "");
+  output(OUT, "\"schema\":\"tiller-prove-v1\",\"ok\":true");
+  output(OUT, root);
+  output(OUT, manifest);
+  output(OUT, "\"circuit_rows\":8627,\"domain_rows\":16384,\"queries\":96,\"bytes\":706324");
+  receipt_field("\"statement\":\"", statement);
+  receipt_field("\"output_sha3_256\":\"", output_hash);
+  command(verify, 0, OUT, "");
+  output(OUT, "\"schema\":\"tiller-verify-v1\",\"ok\":true");
+  output(OUT, statement);
+  output(OUT, output_hash);
+  command(other, 1, OUT, "PROOF_STATEMENT");
+  command(reordered, 1, OUT, "PROOF_STATEMENT");
+  command(extra, 1, OUT, "PROOF_STATEMENT");
+  flip(claim, 4);
+  command(verify, 1, OUT, "PROOF_CLAIM");
+  flip(claim, 4);
+  flip(proof, 37);
+  command(verify, 1, OUT, "PROOF_INVALID");
+  flip(proof, 37);
+  flip(proof, 706323);
+  command(verify, 1, OUT, "PROOF_INVALID");
+  flip(proof, 706323);
+  command(verify, 0, OUT, "");
+  command(bad_entry, 1, OUT, "RUN_OUTPUT");
+  command(bad_name, 1, OUT, "RUN_NAME");
+  output(OUT, "\"observation\":1");
+  command(bad_law, 1, OUT, "PATH_BOUNDARY");
+  command(none, 1, OUT, "RUN_COUNT");
+  command(verify_edges, 2, OUT, "IO 0:0");
+  output(OUT, "\"code\":\"IO\"");
+  command(edges, 0, OUT, "");
+  output(OUT, "\"circuit_rows\":8,\"domain_rows\":512,\"queries\":96,\"bytes\":406644");
+  command(edges, 2, OUT, "IO 0:0");
+  output(OUT, "\"code\":\"IO\"");
+  command(verify_edges, 0, OUT, "");
+  f = fopen(second, "ab");
+  require(f && fputc(0, f) != EOF && !fclose(f), "append to proof");
+  command(verify_edges, 1, OUT, "PROOF_INVALID");
+  f = fopen(second, "wb");
+  require(f && !fseek(f, 4L*1024*1024, SEEK_SET) && fputc(0, f) != EOF && !fclose(f),
+          "oversized proof");
+  command(verify_edges, 2, OUT, "IO_SIZE");
+  require(!remove(second), "remove oversized proof");
+  command(fixture, 0, OUT, "");
+  command(check_fixture, 0, OUT, "");
+  same(OUT, "test/s9/model.verify.json");
+  fixture_bindings(second, claim, caption);
+  require(!remove(second), "remove model proof");
+  repeated_names(second);
+  command(slopes, 0, OUT, "");
+  command(check_slopes, 0, OUT, "");
+  require(!remove(second), "remove slope proof");
+  command(q8, 0, OUT, "");
+  command(check_q8, 0, OUT, "");
+  require(!remove(second) && !remove(image) && !remove(claim) && !remove(proof) && !rmdir(dir),
+          "remove proof fixtures");
+  puts("s9 CLI: reading, claim, model, source, order, Q8_0, slopes, clipping and proof files ok");
+}
+
 int main(void) {
   CASE("test/s1/laws", "test/s1/laws.tl", "NAME_UNKNOWN 2:16");
   CASE("test/s0/empty", "test/s0/empty.tl", "");
@@ -803,5 +980,11 @@ int main(void) {
   gradient_cases();
   training_cases();
   verify_totals("s8", 13, 895, 25, 21, 11);
+  CASE("test/s9/edges", "test/s9/edges.tl", "");
+  CASE("test/s9/wrong", "test/s9/wrong.tl", "PATH_BOUNDARY 3:44");
+  model = TEST_BUILD "/tiny.gguf";
+  CASE("test/s9/model", "test/s9/model.tl", "");
+  verify_totals("s9", 2, 18, 2, 2, 1);
+  proof_cases();
   return 0;
 }

@@ -1,1 +1,1 @@
-{"schema":"tiller-check-v1","ok":true,"counts":{"parsed":145,"typed":145,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[]}
+{"schema":"tiller-check-v1","ok":true,"counts":{"parsed":145,"typed":145,"laws_discharged":0,"tests_passed":0,"circuit_rows":2140},"diagnostics":[]}

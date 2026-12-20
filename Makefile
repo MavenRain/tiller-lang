@@ -9,7 +9,7 @@ SQLFLAGS = -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 \
 SOURCES = $(wildcard src/*.c)
 HEADERS = $(wildcard src/*.h)
 KERNEL = src/check.c src/value.c src/face.c src/kan.c src/monoid.c src/finite.c src/data.c \
-         src/fx.c src/numeric.c src/grad.c src/gguf.c
+         src/fx.c src/numeric.c src/grad.c src/gguf.c src/circuit.c
 
 .PHONY: all check clean
 
@@ -30,6 +30,17 @@ $(SQLITE): $(SQLDIR)/sqlite3.c $(SQLDIR)/sqlite3.h Makefile
 
 $(BUILD)/langc: $(SOURCES) $(HEADERS) $(SQLITE) Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -I$(SQLDIR) -o $@ $(SOURCES) $(SQLITE)
+
+PROOF = src/field.c src/sha3.c src/commitment.c src/air.c src/polynomial.c src/fri.c src/protocol.c
+
+$(BUILD)/field: test/field.c src/field.c src/field.h Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -o $@ test/field.c src/field.c
+
+$(BUILD)/constraints: test/constraints.c src/circuit.c src/gguf.c src/fx.c $(HEADERS) Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -o $@ test/constraints.c src/circuit.c src/gguf.c src/fx.c -lm
+
+$(BUILD)/proof: test/proof.c src/lex.c src/parse.c src/run.c $(KERNEL) $(PROOF) $(HEADERS) Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(BUILD)"' -o $@ test/proof.c src/lex.c src/parse.c src/run.c $(KERNEL) $(PROOF)
 
 $(BUILD)/sha3: test/sha3.c src/sha3.c src/sha3.h Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -o $@ test/sha3.c src/sha3.c
@@ -73,9 +84,12 @@ $(BUILD)/writer: test/writer.c test/writer.h test/coefficients.h Makefile | $(BU
 	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(BUILD)"' -o $@ test/writer.c
 
 check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(BUILD)/face $(BUILD)/finite $(BUILD)/writer \
-       $(BUILD)/fx $(BUILD)/gguf $(BUILD)/reference $(BUILD)/gradient $(BUILD)/artifact
+       $(BUILD)/fx $(BUILD)/gguf $(BUILD)/reference $(BUILD)/gradient $(BUILD)/artifact \
+       $(BUILD)/field $(BUILD)/constraints $(BUILD)/proof
 	$(BUILD)/langc --version
 	$(BUILD)/sha3
+	$(BUILD)/field
+	$(BUILD)/constraints
 	$(BUILD)/ast
 	$(BUILD)/face
 	$(BUILD)/finite
@@ -85,6 +99,7 @@ check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(
 	$(BUILD)/reference
 	$(BUILD)/gradient
 	$(BUILD)/gate
+	$(BUILD)/proof
 	$(BUILD)/artifact
 	$(BUILD)/store
 

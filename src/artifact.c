@@ -150,18 +150,10 @@ static void describe(Store *s, Buffer *fields, const char *label, const Value *v
   append_str(s, fields, type_hash);
 }
 
-static Buffer program_fields(Store *s, const Model *base, const Program *p, char **names,
-                             const Outputs *out, ArtifactMode mode, Image *image) {
-  Buffer code = {0}, ir = {0}, fields = {0};
-  RowInfo *roots[TRACE_LIMIT];
-  size_t j;
+static Buffer entry_image(Store *s, const Model *base, const Program *p, char **names,
+                          const Outputs *out, ArtifactMode mode, Image *image, RowInfo **roots) {
+  Buffer code = {0}, ir = {0};
   int i;
-  for (j = 0; j < base->field_count; j++) {
-    const Metadata *f = &base->fields[j];
-    if (f->key_length >= 7 && !memcmp(f->key, "tiller.", 7))
-      fail_store(s, 1, "ARTIFACT_BASE", "base GGUF already contains tiller metadata",
-                 "supply the original model");
-  }
   sha3_256(base->source, base->length, s->model_hash);
   commit_weights(s, base, image->commitment);
   entry_graph(s, p, (size_t)out->count, names, &code, roots);
@@ -174,6 +166,22 @@ static Buffer program_fields(Store *s, const Model *base, const Program *p, char
   if (mode == LORA_ADAPTER) string(s, &ir, out->target);
   append_bytes(s, &ir, code.data, code.size);
   sha3_256(ir.data, ir.size, image->root);
+  return ir;
+}
+
+static Buffer program_fields(Store *s, const Model *base, const Program *p, char **names,
+                             const Outputs *out, ArtifactMode mode, Image *image) {
+  Buffer ir, fields = {0};
+  RowInfo *roots[TRACE_LIMIT];
+  size_t j;
+  int i;
+  for (j = 0; j < base->field_count; j++) {
+    const Metadata *f = &base->fields[j];
+    if (f->key_length >= 7 && !memcmp(f->key, "tiller.", 7))
+      fail_store(s, 1, "ARTIFACT_BASE", "base GGUF already contains tiller metadata",
+                 "supply the original model");
+  }
+  ir = entry_image(s, base, p, names, out, mode, image, roots);
 
   key(s, &fields, "tiller.version", U32);
   put(s, &fields, 1, 4);
@@ -595,4 +603,43 @@ int compile_artifact(const Kernel *k, Program *p, ArtifactMode mode, const char 
   if (status) p->error = a.scratch.error;
   cleanup(&a);
   return status;
+}
+
+/* Proofs share the canonical TIR1 graph, complete TWT1 manifest and
+ * whole-file base pin. A source with no model has an empty manifest. */
+static int identify(Store *s, const Kernel *k, int count, char **names, EntryIdentity *id) {
+  RowInfo *roots[TRACE_LIMIT];
+  Model empty = {0};
+  Image image = {0};
+  Outputs out = {0};
+  if (setjmp(s->stop)) return s->status;
+  out.count = count;
+  entry_image(s, k->model ? k->model : &empty, k->program, names,
+              &out, OVERLAY, &image, roots);
+  memcpy(id->program, image.root, DIGEST_SIZE);
+  memcpy(id->weights, image.commitment, DIGEST_SIZE);
+  memcpy(id->base, s->model_hash, DIGEST_SIZE);
+  return 0;
+}
+
+int identify_entry(Kernel *k, int count, char **names, EntryIdentity *id) {
+  Artifact a = {0};
+  int rc = identify(&a.scratch, k, count, names, id);
+  if (rc) k->program->error = a.scratch.error;
+  cleanup(&a);
+  return rc;
+}
+
+static int write_checked(Store *s, const char *path, Buffer bytes) {
+  if (setjmp(s->stop)) return s->status;
+  create_file(s, path, bytes);
+  return 0;
+}
+
+int publish_checked(const char *path, unsigned char *data, size_t length, Diagnostic *error) {
+  Store s = {0};
+  int rc = write_checked(&s, path, (Buffer){(char *)data, length, length});
+  if (rc) *error = s.error;
+  release_memory(&s);
+  return rc;
 }

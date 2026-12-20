@@ -547,6 +547,31 @@ type alias by itself, a path among the arguments or an unchecked proof
 contributes no law. See the [kernel](../test/s2) and [data](../test/s3)
 fixtures.
 
+## Execution rows
+
+S9 observes numeric reduction inside the checker. A reduced value can
+carry a transient wire number. Conversion, substitution, representations
+of finite classes and the store ignore this number. A concrete operation
+can disappear from the normal form and still have a row. For example,
+[the model law](../test/s9/model.tl) decodes eight lanes and computes a
+product, a sum, a quotient and a comparison. The checker counts all
+twelve rows even though each selected result has reduced to a point.
+
+On a successful standalone check the counter covers the whole input
+including libraries and obligations. Only the proof commands retain
+the row data. Tensor lanes share their existing wires through projection.
+Specialized table choices and finite eliminations constrain the selected
+index when it depends on earlier arithmetic. Pullbacks emit rows in the
+same live order as ordinary checked reduction. Raw storage values, open
+functions, record types and paths cannot be selected as proof outputs.
+Project a closed observable first.
+
+See [the trace and AIR](PROOF.md#trace-and-trust-boundary) for the
+integer bounds, padding, LogUp connections and public compiler
+assumptions. Language proofs still use the ordinary path judgment.
+A TPF1 receipt describes an execution and carries no authority to
+introduce a path or bypass an obligation.
+
 ## Checked store reuse
 
 A declaration with a path result can carry a test, contract or proof

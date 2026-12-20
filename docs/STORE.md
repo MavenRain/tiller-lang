@@ -260,6 +260,21 @@ Each derivative has two revisions. The independent slope table keeps
 one. The gate checks the predicted factor identity, a one-row rename,
 both exported entry hashes, replay and re-import with one current model.
 
+## Proofs and compatibility
+
+S9 keeps schema version 2, the application ID, canonical bytes and
+trusted type judgments. Trace wiring is transient kernel state. Stored
+type checks and obligations have the same meaning. The standalone
+`circuit_rows` count contributes to neither identities nor cache keys.
+There is no proof blob, proof verdict or randomness in the database.
+An existing S8 store works without migration.
+
+To [prove a selection](PROOF.md), export the relevant definitions and
+use the resulting source with the exact model. Both proof commands
+check it afresh without reading the store. A one-row alias rename can
+change the exported bytes or requested names even when the content hash
+stays constant. Keep the original export to verify an earlier proof.
+
 ## What is hashed
 
 An immutable declaration is a byte string in the following format.

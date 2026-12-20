@@ -148,7 +148,7 @@ typedef struct {
 
 typedef struct {
   const char *source;
-  size_t length, parsed, typed, laws, tests;
+  size_t length, parsed, typed, laws, tests, circuit_rows, input_start;
   Definition *first;
   struct Page *pages;
   Diagnostic error;

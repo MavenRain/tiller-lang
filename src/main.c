@@ -1,11 +1,12 @@
 /* tiller-lang CLI. Formatting needs only a successful parse. */
 #include "store.h"
 #include "artifact.h"
+#include "proof.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define LANGC_VERSION "0.8.0-s8"
+#define LANGC_VERSION "0.9.0-s9"
 
 typedef struct {
   const char *model, *prelude[2];
@@ -13,10 +14,10 @@ typedef struct {
   int count;
   char **names;
   ArtifactMode mode;
-  const char *output, *target;
+  const char *output, *target, *claim;
 } Inputs;
 
-typedef enum { CHECK, JSON, FMT, FMT_CHECK, RUN, COMPILE, ARTIFACT } Mode;
+typedef enum { CHECK, JSON, FMT, FMT_CHECK, RUN, COMPILE, ARTIFACT, PROVE, VERIFY } Mode;
 typedef enum { ACCEPT = 0, REFUSE = 1, FAULT = 2 } Verdict;
 
 static void issue(Diagnostic *e, const char *code, const char *message, const char *hint) {
@@ -51,7 +52,7 @@ static int read_part(const char *file, Program *p, char *source, size_t *length)
  * when needed, so a trailing comment cannot swallow the first definition. */
 static char *load_program(const Inputs *in, const char *file, Program *p) {
   int i;
-  size_t length = 0;
+  size_t length = 0, input_start;
   char *source = malloc(SOURCE_CAP + 1);
   if (!source) {
     issue(&p->error, "OOM", "cannot allocate source buffer", "free memory and retry");
@@ -67,8 +68,10 @@ static char *load_program(const Inputs *in, const char *file, Program *p) {
       source[length++] = '\n';
     }
   }
+  input_start = length;
   if (!read_part(file, p, source, &length)) goto failure;
   parse(p, source, length);
+  p->input_start = input_start;
   return source;
 failure:
   free(source);
@@ -83,11 +86,15 @@ static void json(const Program *p, Mode mode, int observation) {
   const Diagnostic *e = &p->error;
   if (mode == RUN || mode == ARTIFACT)
     fputs("{\"schema\":\"tiller-run-v1\",\"ok\":false,\"trace\":[],\"diagnostics\":[", stdout);
+  else if (mode == PROVE || mode == VERIFY)
+    printf("{\"schema\":\"tiller-%s-v1\",\"ok\":false,\"diagnostics\":[",
+           mode == PROVE ? "prove" : "verify");
   else if (mode == COMPILE)
     fputs("{\"schema\":\"tiller-compile-v1\",\"ok\":false,\"diagnostics\":[", stdout);
   else printf("{\"schema\":\"tiller-check-v1\",\"ok\":%s,\"counts\":{\"parsed\":%zu,"
-              "\"typed\":%zu,\"laws_discharged\":%zu,\"tests_passed\":%zu,\"circuit_rows\":0},"
-              "\"diagnostics\":[", e->code ? "false" : "true", p->parsed, p->typed, p->laws, p->tests);
+              "\"typed\":%zu,\"laws_discharged\":%zu,\"tests_passed\":%zu,\"circuit_rows\":%zu},"
+              "\"diagnostics\":[", e->code ? "false" : "true", p->parsed, p->typed, p->laws,
+              p->tests, p->circuit_rows);
   if (e->code) {
     size_t start = e->name.start.offset;
     printf("{\"code\":\"%s\",", e->code);
@@ -173,21 +180,30 @@ static Verdict process(const char *file, Mode mode, Inputs in) {
   else {
     Model model = {0};
     Kernel k = {0};
+    Circuit circuit = {0};
+    circuit.record = mode == PROVE || mode == VERIFY;
+    if (mode == JSON || circuit.record) k.circuit = &circuit;
     if (in.model) {
       v = (Verdict)model_diagnostic(e, gguf_load(&model, in.model));
       k.model = &model;
     }
     if (v == ACCEPT) {
       check_definitions(&k, &p);
+      if (!e->code) p.circuit_rows = circuit.rows;
       if (!e->code && mode == RUN) observation = write_trace(&k, &p, in.count, in.names);
-      if (!e->code && mode == COMPILE)
+      if (!e->code && circuit.record)
+        v = (Verdict)proof_command(&k, &p, mode == VERIFY, in.output, in.claim,
+                                   in.count, in.names, &observation);
+      else if (!e->code && mode == COMPILE)
         v = (Verdict)compile_artifact(&k, &p, in.mode, in.output, in.target, in.count, in.names);
       else if (e->code) v = !strcmp(e->code, "OOM") ? FAULT : REFUSE;
     }
+    free(circuit.gates);
     free_kernel(&k);
     gguf_free(&model);
   }
-  if (mode == JSON || ((mode == RUN || mode == ARTIFACT || mode == COMPILE) && e->code))
+  if (mode == JSON || ((mode == RUN || mode == ARTIFACT || mode == COMPILE ||
+                       mode == PROVE || mode == VERIFY) && e->code))
     json(&p, mode, observation);
   if (mode == CHECK && v == ACCEPT) puts("ok");
   if (e->code) {
@@ -219,6 +235,19 @@ int main(int argc, char **argv) {
     return process(argv[2], CHECK, in);
   if (argc == 4 && strcmp(argv[1], "check") == 0 && strcmp(argv[2], "--json") == 0)
     return process(argv[3], JSON, in);
+  if (argc >= 4 && (!strcmp(argv[1], "prove") || !strcmp(argv[1], "verify"))) {
+    int start = 2, checking = !strcmp(argv[1], "verify");
+    if (checking && !strcmp(argv[start], "--claim")) {
+      in.claim = argv[start+1];
+      start += 2;
+    }
+    if (argc >= start+2 && strncmp(argv[start], "--", 2)) {
+      in.output = argv[start+1];
+      in.count = argc-start-2;
+      in.names = argv+start+2;
+      return process(argv[start], checking ? VERIFY : PROVE, in);
+    }
+  }
   if (argc >= 3 && !strcmp(argv[1], "compile")) {
     int start = 2;
     if (!strcmp(argv[start], "--bundle")) { in.mode = BUNDLE; start++; }
@@ -254,6 +283,8 @@ int main(int argc, char **argv) {
   fputs("usage: langc --version\n"
         "       langc [--gguf FILE] [--prelude FILE] [--prelude FILE] check [--json] FILE\n"
         "       langc [--gguf FILE] [--prelude FILE] [--prelude FILE] run FILE NAME [NAME ...]\n"
+        "       langc [--gguf FILE] [--prelude LIB] [--prelude LIB] prove FILE OUT NAME [NAME ...]\n"
+        "       langc [--gguf FILE] [--prelude LIB] [--prelude LIB] verify [--claim JSON] FILE PROOF NAME [NAME ...]\n"
         "       langc --gguf BASE [--prelude LIB] [--prelude LIB] compile [--bundle|--control] FILE OUT NAME [NAME ...]\n"
         "       langc --gguf BASE [--prelude LIB] [--prelude LIB] compile --lora WEIGHT FILE OUT A B\n"
         "       langc [--gguf BASE] run --artifact OUT\n"

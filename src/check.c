@@ -1,4 +1,4 @@
-#include "finite.h"
+#include "circuit.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -517,6 +517,7 @@ static void declarations(Kernel *k) {
       refuse(k, d->type->at.start, "OBLIGATION_TYPE", "obligation needs a path result",
              "state a Path or PathP, optionally under products");
     *bucket = extend(k, *bucket, d->name, (Term){type, t.value});
+    if (k->circuit) circuit_binding(k, t.value);
     p->typed++;
     if (step) step->law = result->kind == PATH_TYPE;
     if (result->kind == PATH_TYPE) p->laws++;

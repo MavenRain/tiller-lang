@@ -11,5 +11,6 @@
 int write_trace(const Kernel *k, Program *p, int count, char **names);
 int select_values(const Kernel *k, Program *p, int count, char **names, const Value **values);
 void print_trace(int count, char **labels, const Value *const *values);
+void trace_hash(int count, char **names, const Value *const *values, unsigned char out[32]);
 
 #endif

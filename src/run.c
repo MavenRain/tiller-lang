@@ -2,6 +2,7 @@
  * under the kernel's bounds. Reading the trace needs no new reductions. */
 #include "run.h"
 #include "finite.h"
+#include "sha3.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -30,14 +31,24 @@ static int observable(const Value *v) {
   return 1;
 }
 
-static void observation(const Value *v) {
+/* The public claim hashes the exact run line, including names and LF.
+ * Emit arbitrarily long source names directly. All formatted fragments
+ * below contain only bounded integers and constant strings. */
+static void fragment(Sha3 *h, const char *s) {
+  if (h) sha3_absorb(h,s,strlen(s));
+  else fputs(s,stdout);
+}
+
+static void observation(Sha3 *h, const Value *v) {
   const Shape *shape = NULL;
   FxFormat layout;
   unsigned i;
+  char text[128];
   if (v->kind == POINT) {
     const Quotient *q = v->as.point.of;
-    printf("\"kind\":\"%s\",\"size\":%u,\"rank\":%u",
-           q->numeric ? "axis" : "class", q->size, v->as.point.index);
+    snprintf(text,sizeof(text),"\"kind\":\"%s\",\"size\":%u,\"rank\":%u",
+             q->numeric ? "axis" : "class", q->size, v->as.point.index);
+    fragment(h,text);
     return;
   }
   if (v->kind == SCALAR) layout = v->as.scalar.of->numeric->fx;
@@ -46,14 +57,19 @@ static void observation(const Value *v) {
     shape = &tensor->shape;
     layout = tensor->element->numeric->fx;
   }
-  printf("\"bits\":%u,\"scale\":%u,\"shape\":[", layout.bits, layout.scale);
-  if (shape) for (i = 0; i < shape->rank; i++) printf("%s%u", i ? "," : "", shape->dim[i]);
-  fputs("],\"raw\":[", stdout);
+  snprintf(text,sizeof(text),"\"bits\":%u,\"scale\":%u,\"shape\":[", layout.bits, layout.scale);
+  fragment(h,text);
+  if (shape) for (i = 0; i < shape->rank; i++) {
+    snprintf(text,sizeof(text),"%s%u", i ? "," : "", shape->dim[i]);
+    fragment(h,text);
+  }
+  fragment(h,"],\"raw\":[");
   for (i = 0; i < (shape ? shape->count : 1); i++) {
     const Value *x = shape ? v->as.suspended.args[i] : v;
-    printf("%s%d", i ? "," : "", fx_raw(x->as.scalar.value));
+    snprintf(text,sizeof(text),"%s%d", i ? "," : "", fx_raw(x->as.scalar.value));
+    fragment(h,text);
   }
-  putchar(']');
+  fragment(h,"]");
 }
 
 int select_values(const Kernel *k, Program *p, int count, char **names, const Value **values) {
@@ -83,16 +99,29 @@ int select_values(const Kernel *k, Program *p, int count, char **names, const Va
   return 0;
 }
 
-void print_trace(int count, char **names, const Value *const *values) {
+static void encode_trace(Sha3 *h, int count, char **names, const Value *const *values) {
   int i;
-  fputs("{\"schema\":\"tiller-run-v1\",\"ok\":true,\"trace\":[", stdout);
+  fragment(h,"{\"schema\":\"tiller-run-v1\",\"ok\":true,\"trace\":[");
   for (i = 0; i < count; i++) {
     /* Only verified source identifiers reach this point. */
-    printf("%s{\"name\":\"%s\",", i ? "," : "", names[i]);
-    observation(values[i]);
-    putchar('}');
+    if (i) fragment(h,",");
+    fragment(h,"{\"name\":\"");
+    fragment(h,names[i]);
+    fragment(h,"\",");
+    observation(h,values[i]);
+    fragment(h,"}");
   }
-  puts("],\"diagnostics\":[]}");
+  fragment(h,"],\"diagnostics\":[]}\n");
+}
+
+void print_trace(int count, char **names, const Value *const *values) {
+  encode_trace(NULL,count,names,values);
+}
+
+void trace_hash(int count, char **names, const Value *const *values, unsigned char out[32]) {
+  Sha3 h = {0};
+  encode_trace(&h,count,names,values);
+  sha3_finish(&h,out);
 }
 
 int write_trace(const Kernel *k, Program *p, int count, char **names) {

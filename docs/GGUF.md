@@ -154,6 +154,24 @@ A missing file, oversized file or allocation failure returns status 2.
 Name, shape and encoding refusals during checking retain the successfully
 checked prefix. Formatting requires only the source file.
 
+## Model binding in execution proofs
+
+For the same ordered source entry and model, [TPF1](PROOF.md) uses
+the overlay's TIR1 program digest and TWT1 weights commitment. It also
+requires the exact whole-file SHA3-256, including padding and metadata.
+Repacking a tensor without changing its decoded numbers can therefore
+invalidate a proof. With no weights in the program, supplying a model
+still binds the file. The verifier runs the bounded model loader and
+prepares public cells for the referenced lanes with the ordinary integer
+decoder. The arithmetic proof checks reads against those cells. It relies
+on the loader and decoder for the cells' values.
+
+A proof is a separate file. S9 leaves GGUF metadata, layout and graph
+encodings unchanged. A LoRA compilation still uses TLA1 to bind the
+target and factor orientation. Proving the two source observations uses
+TIR1 and attests their computed values. Check the emitted adapter and
+its target separately with artifact replay.
+
 ## Augmented GGUF
 
 Run from the repository root with fresh output paths. The three modes

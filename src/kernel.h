@@ -31,8 +31,8 @@ struct Value {
     unsigned level;
     Monoid *monoid; /* compile-time declaration only */
     Quotient *finite;
-    struct { Quotient *of; unsigned index; } point;
-    struct { Quotient *of; Fx value; } scalar;
+    struct { Quotient *of; unsigned index, wire; } point;
+    struct { Quotient *of; Fx value; unsigned wire; } scalar;
     const Weight *weight;
     struct {
       Operation *op;
@@ -82,6 +82,7 @@ struct Kernel {
   int reuse_table;
   Program *program;
   const Model *model;
+  struct Circuit *circuit;
   Definition *def;
   Binding **globals;
   size_t slots;

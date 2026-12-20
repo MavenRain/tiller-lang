@@ -8,13 +8,16 @@ A total, univalent, cubical language for Representation Engineering on GGUF mode
 
 ## Status
 
-S8 adds [reverse-mode differentiation](docs/KERNEL.md#reverse-mode-gradients),
+S9 adds [execution proofs](docs/PROOF.md) for closed observations. The
+reference verifier reconstructs the public schedule from the source and
+exact model. The verifier checks AIR, LogUp and FRI over masked columns.
+The training example uses [reverse-mode differentiation](docs/KERNEL.md#reverse-mode-gradients),
 a [logistic probe and LoRRA](prelude/train.tl) and [adapter output](docs/GGUF.md#lora-adapters).
 Try [reading](examples/read.tl), [steering](examples/control.tl) and
 [training](examples/train.tl) on the [synthetic GGUF](docs/GGUF.md#tiny-llama-model).
 The [execution guide](docs/RUN.md), [kernel](docs/KERNEL.md), [grammar](docs/SYNTAX.md)
 and [portable store](docs/STORE.md) describe the checked fragment. The
-S1 fixtures still use undefined names. Execution proofs remain future work.
+S1 fixtures still use undefined names.
 
 ## Commands
 
@@ -26,6 +29,8 @@ S1 fixtures still use undefined names. Execution proofs remain future work.
 | `build/langc fmt --check FILE` | Exits 1 with `FMT_DIFF` if valid source needs formatting |
 | `build/langc [--gguf MODEL] [--prelude LIB] check --json FILE` | One `tiller-check-v1` line with `ok`, `counts` and source diagnostics |
 | `build/langc [--gguf MODEL] [--prelude LIB] run FILE NAME [NAME ...]` | One `tiller-run-v1` line with up to 64 named observations in request order |
+| `build/langc [--gguf MODEL] [--prelude LIB] prove FILE OUT NAME [NAME ...]` | Write a fresh TPF1 proof and a `tiller-prove-v1` receipt |
+| `build/langc [--gguf MODEL] [--prelude LIB] verify [--claim RUN] FILE PROOF NAME [NAME ...]` | Check that proof and the exact run line, reporting `tiller-verify-v1` |
 | `build/langc --gguf BASE [--prelude LIB] compile [--bundle\|--control] FILE OUT NAME [NAME ...]` | Write a fresh [augmented GGUF](docs/GGUF.md#augmented-gguf) and report `tiller-compile-v1` |
 | `build/langc --gguf BASE [--prelude LIB] compile --lora WEIGHT FILE OUT A B` | Bind one target matrix and write a paired F32 adapter |
 | `build/langc [--gguf BASE] run --artifact OUT` | Recheck the graph, verify its commitments and return a `tiller-run-v1` line |
@@ -45,17 +50,19 @@ Exit codes are 0 for success, 1 for a refusal and 2 for a file, resource or usag
 ```text
 build/langc --gguf build/llama.gguf --prelude prelude/llama.tl check --json examples/read.tl
 build/langc --gguf build/llama.gguf --prelude prelude/llama.tl run examples/read.tl hidden score threshold vote
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl prove examples/read.tl build/read.tpf hidden score threshold vote
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl verify examples/read.tl build/read.tpf hidden score threshold vote
 ```
 
 `build/tiny.gguf` is the S5 decoder fixture. Use `build/llama.gguf` for S6.
-For `check` and `run`, prelude and stimulus are one source for the 1 MiB
+For `check`, `run`, `prove` and `verify`, prelude and stimulus are one source for the 1 MiB
 limit, locations and counters. Format them separately. To work in a
 database, [add the prelude first](docs/STORE.md#running-the-llama-example).
 The runner returns signed numerators, shape and scale, or a rank and size.
 Check exit status and `ok` before using any output.
 
 For control, supply `--prelude prelude/llama.tl --prelude prelude/control.tl`
-in this order before `check`, `run` or `compile`. Both libraries count
+in this order before `check`, `run`, `compile`, `prove` or `verify`. Both libraries count
 toward the same source limit. The [default overlay](docs/GGUF.md#augmented-gguf)
 requires the exact base at replay. A bundle carries it. Use a fresh
 destination for every write.
@@ -96,6 +103,8 @@ synthetic examples. The normal gate runs offline.
 - Keep gradients in the checker. Use explicit input and output tensor layouts and paired tables. Preserve the [sharing](test/s8/edges.tl), [ordering](test/s8/axes.tl), [clipping](test/s8/cancel.tl) and [boundary](test/s8/tables.tl) laws.
 - Keep both training objectives in Tiller. Compare the full [trace](examples/train.run.json) against the C99 oracle, and check the independent [finite differences](test/gradient.c).
 - Verify ordinary and embedding adapter dimensions, inner rank, F32 alpha, target identity and the applied update after reopening each file. Preserve the S7 artifact tests and the interrupted-write retry.
+- Record concrete reductions during checking. Keep unpadded `circuit_rows` independent of the requested names. Check the [AIR rules](test/constraints.c), [field arithmetic](test/field.c) and [proof mutations](test/proof.c) in the offline gate.
+- Use fresh secret OS randomness for every real proof. Keep fixed coins confined to tests. Preserve the [statement and transcript](docs/PROOF.md), including exact claim bytes, and version any incompatible change. Report parameters and measured sizes with their limitations.
 
 ## Funding
 

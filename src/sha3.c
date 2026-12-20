@@ -41,25 +41,37 @@ static void permute(uint64_t *a) {
   }
 }
 
-void sha3_256(const void *data, size_t length, char out[DIGEST_SIZE]) {
-  static const char hex[] = "0123456789abcdef";
+void sha3_absorb(Sha3 *s, const void *data, size_t length) {
   const unsigned char *input = data;
-  uint64_t a[25] = {0};
-  size_t i, j = 0;
+  size_t i, j = s->used;
   for (i = 0; i < length; i++) {
-    a[j/8] ^= (uint64_t)input[i] << (8*(j%8));
+    s->a[j/8] ^= (uint64_t)input[i] << (8*(j%8));
     if (++j == RATE) {
-      permute(a);
+      permute(s->a);
       j = 0;
     }
   }
-  a[j/8] ^= (uint64_t)0x06 << (8*(j%8));
-  a[RATE/8-1] ^= 0x8000000000000000ULL;
-  permute(a);
+  s->used = j;
+}
+
+void sha3_finish(Sha3 *s, unsigned char out[32]) {
+  size_t i, j = s->used;
+  s->a[j/8] ^= (uint64_t)0x06 << (8*(j%8));
+  s->a[RATE/8-1] ^= UINT64_C(0x8000000000000000);
+  permute(s->a);
+  for (i = 0; i < 32; i++) out[i] = (unsigned char)(s->a[i/8] >> (8*(i%8)));
+}
+
+void sha3_256(const void *data, size_t length, char out[DIGEST_SIZE]) {
+  static const char hex[] = "0123456789abcdef";
+  unsigned char bytes[32];
+  Sha3 s = {0};
+  size_t i;
+  sha3_absorb(&s,data,length);
+  sha3_finish(&s,bytes);
   for (i = 0; i < 32; i++) {
-    unsigned byte = (unsigned)(a[i/8] >> (8*(i%8))) & 255u;
-    out[2*i] = hex[byte >> 4];
-    out[2*i+1] = hex[byte & 15];
+    out[2*i] = hex[bytes[i] >> 4];
+    out[2*i+1] = hex[bytes[i] & 15];
   }
   out[64] = 0;
 }

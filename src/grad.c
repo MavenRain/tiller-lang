@@ -1,4 +1,4 @@
-#include "finite.h"
+#include "circuit.h"
 
 /* Transform f at a fresh tensor variable. The temporary graph orders the
  * reverse sweep only. The result is an ordinary semantic closure containing
@@ -291,7 +291,7 @@ Term gradient(Kernel *k, Binding *env, Expr *e) {
 /* Straight through rounding, zero through a saturated primal. Exact
  * endpoints stay active. Propagation itself uses the same saturated Fx
  * arithmetic as source programs, including ties to even on products. */
-Value *pullback(Kernel *k, Operation *op, Value **args) {
+static Value *local_rule(Kernel *k, Operation *op, Value **args, Value **picked) {
   Value *bar = args[op->n-1];
   Quotient *q = op->domains[op->n-1];
   FxFormat fmt = q->numeric->fx;
@@ -310,6 +310,7 @@ Value *pullback(Kernel *k, Operation *op, Value **args) {
       return fx_scalar(k, q, fx_from(0));
     slope = sample_table(k, op, args[1], (unsigned)d / op->step);
     if (slope->kind != SCALAR) return NULL;
+    *picked = slope;
     return fx_scalar(k, q, fx_mul(fmt, s, slope->as.scalar.value));
   }
   if (args[0]->kind != SCALAR) return NULL;
@@ -347,4 +348,11 @@ Value *pullback(Kernel *k, Operation *op, Value **args) {
   }
   if (raw < -half || raw >= half) result = fx_from(0);
   return fx_scalar(k, q, result);
+}
+
+Value *pullback(Kernel *k, Operation *op, Value **args) {
+  Value *picked = NULL;
+  Value *result = local_rule(k, op, args, &picked);
+  if (result && k->circuit) circuit_gradient(k, op, args, picked, result);
+  return result;
 }

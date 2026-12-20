@@ -55,8 +55,26 @@ first. S7 can also [compile selected observations](GGUF.md#augmented-gguf).
 Artifact replay checks their closed dependency graph again and reads
 the resulting values through this same executor. The graph omits
 unreachable definitions, including unrelated tests. Check the original
-source to validate every law. Proof traces remain a later [plan](PLAN.md)
-item and `circuit_rows` stays zero.
+source to validate every law.
+
+## Proving observations
+
+Use `prove` with the same preludes, model and names as a source run.
+Place a fresh proof path between the source and the names. For example,
+
+```text
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl prove examples/read.tl build/read.tpf hidden score threshold vote
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl verify examples/read.tl build/read.tpf hidden score threshold vote
+```
+
+The reading has 8,627 rows before padding. The file is 706,324 bytes.
+To compare with a saved run, put `--claim PATH` immediately after
+`verify`. Repeating a proof changes its bytes because the prover uses
+fresh secret coins. Compare the statement, output digest and verification
+result. See [the protocol and size table](PROOF.md) for the measured
+cost, the trusted compiler and the limits on privacy and soundness.
+The verifier checks the exact public source and derives the schedule
+again. Changing even an unused declaration changes the statement.
 
 ## The forward pass
 

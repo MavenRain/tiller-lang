@@ -2,15 +2,17 @@
 
 tiller is a language in development for Representation Engineering on GGUF models. Its design calls for a total, univalent, cubical kernel, an augmented GGUF target and hash-based zero-knowledge proofs of execution.
 
-**S8 trains a logistic probe and a rank-one adapter on a tiny llama.**
+**S9 proves fixed point executions on a tiny llama.**
 Start with the [reading example](examples/read.tl) for the forward pass,
 mean difference, PCA and linear probes. Then [change the activation](examples/control.tl),
 [decode up to two pieces](docs/RUN.md#greedy-generation) or
 [compile an overlay, bundle or control vector](docs/GGUF.md#augmented-gguf).
 Use [reverse-mode gradients](docs/KERNEL.md#reverse-mode-gradients) to
 [train on four labelled inputs](examples/train.tl) and
-[write a LoRA adapter](docs/GGUF.md#lora-adapters). Execution proofs
-remain future work.
+[write a LoRA adapter](docs/GGUF.md#lora-adapters).
+[Prove and verify](docs/PROOF.md) the resulting observations with AIR,
+LogUp and FRI. The reference verifier needs the source and model. This
+experimental system still needs a formal analysis and independent audit.
 
 For finite data, start with a [Boolean product](test/s3/boolean.tl), a [bounded history](test/s3/suffix.tl), a [table](test/s3/table.tl) or the [defined twisted interval](test/s3/tw2.tl). See the [kernel guide](docs/KERNEL.md) for the rules and the [plan](docs/PLAN.md) for model and proof tooling.
 
@@ -19,7 +21,7 @@ For finite data, start with a [Boolean product](test/s3/boolean.tl), a [bounded 
 | Use tiller when | Use something else when |
 |-----------------|-------------------------|
 | You want to check a small GGUF forward pass, train a probe or adapt a representation | You need a production model loader, large-scale training or a full tokenizer |
-| You need reproducible fixed point outputs that can be checked against an independent reference | You need an execution proof today, random sampling or bit-for-bit agreement with IEEE float results |
+| You need reproducible fixed point outputs that can be checked against an independent reference | You need private prompts, random sampling or bit-for-bit agreement with IEEE float results |
 | The program must never fail at run time: shapes, tensor names and bounds are checked at compile time | You need unbounded loops or general recursion |
 | Agents edit the code: definitions are keyed by hash, a rename is constant time, and `langc check --json` gives fix hints | You need a general-purpose scripting language (use errand-lang) |
 
@@ -41,6 +43,8 @@ build/langc check --json test/s5/table.tl
 build/langc --gguf build/tiny.gguf check --json test/s5/blocks.tl
 build/langc --gguf build/llama.gguf --prelude prelude/llama.tl check --json examples/read.tl
 build/langc --gguf build/llama.gguf --prelude prelude/llama.tl run examples/read.tl prompt hidden prediction score vote
+build/langc --gguf build/tiny.gguf prove test/s9/model.tl build/model.tpf product score vote
+build/langc --gguf build/tiny.gguf verify test/s9/model.tl build/model.tpf product score vote
 build/langc --db build/demo.db add test/s4/ledger.tl
 build/langc --db build/demo.db affected test/s4/same.tl
 ```
@@ -48,8 +52,11 @@ build/langc --db build/demo.db affected test/s4/same.tl
 Use `tiny.gguf` for [decoder tests](docs/GGUF.md) and `llama.gguf` for
 [execution](docs/RUN.md). The gate also writes `llama-edit.gguf` for store
 tests. In the reading example, `hidden` has four lanes, `prediction` has
-eight and `vote` is positive. Use a fresh database for the last two
-commands. The dry run checks the update without changing any rows.
+eight and `vote` is positive. Proving requires a fresh path and OS entropy.
+The [12-row fixture](docs/PROOF.md#measurements-and-checks) produces
+406,644 bytes. Verify it with the same model, file and ordered names.
+Use a fresh database for the last two commands. The dry run checks
+the update without changing any rows.
 
 The transport file checks eight declarations and discharges six laws. The Boolean example checks thirteen declarations and discharges five laws. The original S1 files illustrate syntax. Checking them reports undefined `Frame` at 2:16 in `laws.tl` and undefined `Toggle` at 2:42 in `syntax.tl`.
 
@@ -88,11 +95,12 @@ learned factors. See [training and error measurements](docs/RUN.md#training-a-pr
 
 | Path | Contents |
 |------|----------|
-| `src/` | CLI, lexer, parser, AST, formatter, type checker, evaluator, GGUF compiler, executor and store |
+| `src/` | CLI, lexer, parser, AST, formatter, type checker, evaluator, GGUF compiler, executor, proof system and store |
 | `prelude/llama.tl` | Fixed point tensor operations, one llama block and readers |
 | `prelude/control.tl` | Activation control, projection, ablation, weight orthogonalisation and greedy generation |
 | `prelude/train.tl` | Logistic probe, representation targets and bounded LoRRA steps |
 | `docs/RUN.md` | Traces, reading methods, steering, greedy generation and error measurements |
+| `docs/PROOF.md` | Execution proofs, statement bindings, parameters, measured sizes and limitations |
 | `test/` | Tiller fixtures, expected outputs and C test drivers |
 | `docs/SYNTAX.md` | Grammar, formatting rules and diagnostics |
 | `docs/GGUF.md` | Binding, encodings, overlays, bundles, control vectors and LoRA adapters |

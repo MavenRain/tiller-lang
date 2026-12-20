@@ -1,4 +1,4 @@
-#include "finite.h"
+#include "circuit.h"
 #include <string.h>
 
 /* Finite presentations too large for the enumerated S3 fragment. Scalars
@@ -353,8 +353,10 @@ static Value *decoded(Kernel *k, Quotient *q, const Weight *w) {
   Operation *op = operation(k, TENSOR_LITERAL, q, q->numeric->shape.count);
   Value **values = storage(k, op->n * sizeof(Value *));
   unsigned i;
-  for (i = 0; i < op->n; i++)
+  for (i = 0; i < op->n; i++) {
     values[i] = fx_scalar(k, element, gguf_value(w, i, element->numeric->fx));
+    if (k->circuit) circuit_weight(k, values[i], w, i);
+  }
   return compute_data(k, op, values);
 }
 
@@ -374,7 +376,11 @@ static Value *lookup_value(Kernel *k, Operation *op, Value **args) {
   delta = fx_raw(arg->as.scalar.value) - op->literal;
   index = delta <= 0 ? 0 : (unsigned)delta / op->step;
   if (index >= l->width) index = l->width - 1;
-  return sample_table(k, op, args[0], index);
+  {
+    Value *sample = sample_table(k, op, args[0], index);
+    if (k->circuit) circuit_lookup(k, op, arg, sample);
+    return sample;
+  }
 }
 
 static Value *coordinate_value(Operation *op, Value **args) {

@@ -244,8 +244,8 @@ writing any source.
 ## Prelude and execution
 
 Up to two consecutive `--prelude LIB`
-options follow `--gguf MODEL` when present. For `check`, source `run`
-and `compile`, read each LIB in order, append LF unless it is empty or
+options follow `--gguf MODEL` when present. For `check`, source `run`,
+`compile`, `prove` and `verify`, read each LIB in order, append LF unless it is empty or
 already ends in LF, and read FILE into the same buffer. The combined
 input, including the separators, is bounded
 by 1 MiB. Locations and counts are for that buffer. All names obey
@@ -265,6 +265,13 @@ preludes nor a second selection. See [the format and refusals](GGUF.md#augmented
 definitions. WEIGHT is the full GGUF name of the base matrix. Choose
 one output mode per invocation. See [adapter shapes](GGUF.md#lora-adapters).
 
+`prove FILE OUT NAME [NAME ...]` writes a fresh TPF1 file.
+`verify [--claim JSON] FILE PROOF NAME [NAME ...]` checks the same
+source, model and ordered observations. Both use the same global options
+as source `run`. With `--claim` supply the exact successful run line
+including its LF. Without that option `verify` reconstructs the claim.
+See [the receipt and trust boundary](PROOF.md).
+
 ## Checks and refusals
 
 `langc [--gguf MODEL] [--prelude LIB] check --json FILE` writes one `tiller-check-v1` line. The `parsed`
@@ -273,7 +280,9 @@ only whitespace or comments succeeds. Typing starts after a complete
 parse. The `typed` count records the successfully checked prefix and
 `laws_discharged` counts its proofs of paths, including quantified proofs.
 `tests_passed` counts the checked tests among these proofs. `circuit_rows`
-remains zero. [Store commands](STORE.md) use a separate JSON response.
+counts [concrete rows](PROOF.md#trace-and-trust-boundary) before padding
+across the whole checked source. It is zero on refusal or when no rows
+are needed. [Store commands](STORE.md) use a separate JSON response.
 
 Diagnostics use one-based lines and byte columns. A tab counts as one byte
 and CRLF as one line break. AST spans use zero-based byte offsets with an
@@ -315,6 +324,11 @@ otherwise. File errors without a source position use line and column zero.
 | 1 | `RUN_COUNT` | Request from one through 64 observations |
 | 1 | `RUN_NAME` | A requested name has no top-level binding |
 | 1 | `RUN_OUTPUT` | The selected binding does not yield an observable scalar, tensor, axis or finite rank |
+| 1 | `PROOF_LIMIT`, `PROOF_OUTPUT` | More than 262,144 rows or no circuit binding for an observable lane |
+| 1 | `PROOF_CLAIM` | The supplied run line differs from the checked observations |
+| 1 | `PROOF_STATEMENT` | The proof binds a different execution |
+| 1 | `PROOF_TRACE`, `PROOF_INVALID` | Unsatisfied prover constraints or invalid proof encoding or verification |
+| 2 | `PROOF_RANDOM` | Unable to read fresh prover coins from the operating system |
 | 1 | `FMT_DIFF` | Valid source needs formatting |
 | 2 | `IO`, `IO_SIZE`, `OOM` | File, size or allocation fault |
 

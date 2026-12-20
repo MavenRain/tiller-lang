@@ -1,4 +1,4 @@
-#include "finite.h"
+#include "circuit.h"
 
 Value *point(Kernel *k, Quotient *q, unsigned i) {
   Value *v = node(k, POINT);
@@ -142,10 +142,12 @@ static int encode(Kernel *k, Quotient *q, Value **args, Value *state,
       unsigned digit;
       spend(k);
       if (answer->kind != POINT) return -1;
+      if (k->circuit) circuit_choice(k, answer);
       digit = answer->as.point.index;
       if (state) {
         Value *next = response(k, args[q->count + i], state, input);
         if (next->kind != POINT) return -1;
+        if (k->circuit) circuit_choice(k, next);
         digit += l->answer->size * previous[next->as.point.index];
       }
       n += digit * stride;
@@ -227,6 +229,14 @@ Value *compute_data(Kernel *k, Operation *op, Value **args) {
     Value *seed = args[op->n - 1];
     if (seed->kind == POINT) v = point(k, op->q, op->map[seed->as.point.index]);
   } else v = project(k, op, args);
+  if (v && k->circuit) {
+    if (op->kind == NUMERIC) circuit_numeric(k, op, args, v);
+    else {
+      unsigned i;
+      for (i = 0; i < op->n; i++)
+        if (args[i]->kind == POINT) circuit_choice(k, args[i]);
+    }
+  }
   if (!v) {
     v = node(k, SUSPENDED);
     v->as.suspended.op = op;

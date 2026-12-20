@@ -2,6 +2,14 @@
 #define TILLER_ARTIFACT_H
 
 #include "run.h"
+#include "sha3.h"
+
+typedef struct {
+  char program[DIGEST_SIZE], weights[DIGEST_SIZE], base[DIGEST_SIZE];
+} EntryIdentity;
+
+int identify_entry(Kernel *k, int count, char **names, EntryIdentity *id);
+int publish_checked(const char *path, unsigned char *data, size_t length, Diagnostic *error);
 
 typedef enum { OVERLAY, BUNDLE, CONTROL_VECTOR, LORA_ADAPTER } ArtifactMode;
 
