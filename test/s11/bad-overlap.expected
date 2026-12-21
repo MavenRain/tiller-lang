@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"GLUE_OVERLAP","def":"bad","line":1,"col":166,"message":"Glue charts disagree on an intersection","hint":"use compatible equivalences on the common face"}]}

@@ -16,12 +16,19 @@ typedef struct Kernel Kernel;
 typedef struct Monoid Monoid;
 typedef struct Quotient Quotient;
 typedef struct Operation Operation;
+typedef struct Equivalence Equivalence;
+
+typedef enum { TO_ONE, TO_ZERO } Direction;
+typedef enum { FORWARD, INVERSE, SECTION, RETRACT, COHERENCE, EQ_FIELDS } EquivField;
 
 typedef enum {
   SORT, UNIVERSE, INTERVAL, ZERO, ONE,
   VARIABLE, FUNCTION, PRODUCT, PATH_TYPE, NEUTRAL_APP,
   MEET, JOIN, COERCION, COMPOSITION,
-  MONOID, FINITE, POINT, SUSPENDED, SCALAR, STORED
+  MONOID, FINITE, POINT, SUSPENDED, SCALAR, STORED,
+  TW_INTERVAL, LEFT_LEG, RIGHT_LEG, APEX, SWAPPED, TWISTED_TYPE, TWISTED,
+  EQUIV_TYPE, EQUIVALENCE, PROJECTION, INDUCED, EQUIV_KAN,
+  CHART, GLUE_TYPE, GLUED, UNGLUED
 } Kind;
 
 struct Value {
@@ -42,10 +49,26 @@ struct Value {
     } suspended;
     struct { Value *domain, *var, *body; } bind;
     struct { Value *family, *start, *end; } path;
-    struct { Value *fn, *arg, *path; } app;
+    struct {
+      Value *fn, *arg, *path, *arg_type;
+      unsigned delayed : 1, span : 1, index : 1;
+    } app;
     struct { Value *left, *right; } op;
-    struct { Value *type, *base; System *walls; } kan;
+    struct { Value *type, *base; System *walls; Direction dir; } kan;
+    struct { Value *left, *right, *middle; } twist;
+    struct { Value *original, *path; } swap;
+    Value *coordinate;
+    struct { Value *source, *target, *universe; } equivalence;
+    Equivalence *equiv;
+    struct { Value *value; EquivField field; } projection;
+    struct { Value *line, *universe; Direction dir; } induced;
+    struct { Value *type, *value, *tube; } chart;
   } as;
+};
+
+struct Equivalence {
+  Value *type;
+  Value *field[EQ_FIELDS];
 };
 
 /* A face is a simultaneous assignment to dimension generators. NULL is
@@ -116,6 +139,7 @@ Value *lattice(Kernel *k, Kind kind, Value *left, Value *right);
 Value *apply(Kernel *k, Value *fn, Value *arg, Value *path);
 Value *instantiate(Kernel *k, Value *binder, Value *arg);
 Value *substitute(Kernel *k, Value *v, Assignment *env);
+int convert_at(Kernel *k, Value *type, Value *a, Value *b);
 int convert(Kernel *k, Value *a, Value *b);
 
 Assignment *equation(Kernel *k, Value *key, Value *value, Assignment *next);

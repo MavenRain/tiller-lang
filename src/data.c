@@ -459,6 +459,33 @@ static int same_record(Kernel *k, Quotient *q, Value *a, Value *b) {
   return 1;
 }
 
+/* A tensor is a depth-one observation at every coordinate. Only expand
+ * a comparison against a literal. Two literals have already compared
+ * their layouts and corresponding lanes in same_data. */
+static Quotient *literal_tensor(Value *v) {
+  Operation *op;
+  if (v->kind != SUSPENDED) return NULL;
+  op = v->as.suspended.op;
+  return op->kind == NUMERIC && op->form == TENSOR_LITERAL ? op->q : NULL;
+}
+
+static int tensor_eta(Kernel *k, Quotient *q, Value *literal, Value *other) {
+  Operation *at = tensor_projection(k, q);
+  Shape *shape = &q->numeric->shape;
+  unsigned lane;
+  for (lane = 0; lane < shape->count; lane++) {
+    unsigned axis, offset = lane;
+    Value **args = storage(k, at->n * sizeof(Value *));
+    args[0] = other;
+    for (axis = 0; axis < shape->rank; axis++) {
+      args[axis + 1] = point(k, at->domains[axis + 1], offset % shape->dim[axis]);
+      offset /= shape->dim[axis];
+    }
+    if (!convert(k, literal->as.suspended.args[lane], compute_data(k, at, args))) return 0;
+  }
+  return 1;
+}
+
 /* Rigid applications use the same whole-atom substitution as face
  * restrictions. Compare at every class, with the normal depth and fuel
  * bounds on each specialization. A counterexample ends the search. */
@@ -466,6 +493,8 @@ int finite_cases(Kernel *k, Value *a, Value *b) {
   Term atom;
   Quotient *q = packed_type(a);
   unsigned i;
+  if (literal_tensor(a) && !literal_tensor(b)) return tensor_eta(k, literal_tensor(a), a, b);
+  if (literal_tensor(b) && !literal_tensor(a)) return tensor_eta(k, literal_tensor(b), b, a);
   if (!q) q = packed_type(b);
   if (q && !q->size) return same_record(k, q, a, b);
   atom = operand(k, a, packed_type(b));

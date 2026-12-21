@@ -167,6 +167,67 @@ static void gradient_syntax(void) {
   free_program(&p);
 }
 
+static Expr *body(Program *p, const char *name) {
+  Definition *d;
+  Expr *e;
+  for (d = p->first; d && !spells(d->name, name); d = d->next) {}
+  check(!p->error.code && d && d->value, name);
+  e = d->value;
+  while (e->kind == LAMBDA) e = e->as.lambda.body;
+  return e;
+}
+
+static void cubical_syntax(void) {
+  Program p;
+  Expr *e;
+  Wall *w;
+  load(&p, "test/s11/twisted.tl");
+  e = body(&p, "identity");
+  check(e->kind == CUBICAL && e->as.cube.form == TW_PAIR &&
+        spells(e->as.cube.first->at, "M") && !e->as.cube.second &&
+        spells(e->as.cube.args[0]->at, "(fun (i : I) => left [i])") &&
+        spells(e->as.cube.args[1]->at, "(fun (i : I) => right [i])") &&
+        !e->as.cube.args[2], "common midpoint and legs");
+  e = body(&p, "flipped");
+  check(e->kind == CUBICAL && e->as.cube.form == TW_SWAP &&
+        spells(e->as.cube.first->at, "asymmetric"), "swap operand");
+  free_program(&p);
+  load(&p, "test/s11/univalence.tl");
+  e = body(&p, "line");
+  check(e->kind == CUBICAL && e->as.cube.form == GL_INTRO &&
+        spells(e->as.cube.first->at, "B") && spells(e->as.cube.args[0]->at, "((forward [e]) x)"),
+        "glue base");
+  w = e->as.cube.walls;
+  check(w && w->next && !w->next->next && spells(w->face->dim->at, "i") &&
+        spells(w->face->end->at, "i0") && spells(w->tube->at, "e") &&
+        spells(w->part->at, "x") && w->next->tube->kind == CUBICAL &&
+        w->next->tube->as.cube.form == EQ_ID && w->next->part->kind == APPLY,
+        "both equivalences and local elements in source order");
+  free_program(&p);
+  load(&p, "examples/layout.tl");
+  e = body(&p, "layout");
+  check(e->kind == CUBICAL && e->as.cube.form == EQ_MAKE &&
+        spells(e->as.cube.first->at, "Rows") && spells(e->as.cube.second->at, "Columns") &&
+        spells(e->as.cube.args[0]->at, "byColumn") && spells(e->as.cube.args[1]->at, "byRow") &&
+        spells(e->as.cube.args[2]->at, "rowRoundTrip") &&
+        spells(e->as.cube.args[3]->at, "columnRoundTrip") &&
+        spells(e->as.cube.args[4]->at, "(fun (x : Rows) => refl)"), "equivalence data");
+  e = body(&p, "change");
+  check(e->kind == CUBICAL && e->as.cube.form == EQ_UA &&
+        spells(e->at, "ua [layout]"), "universe path");
+  free_program(&p);
+  load(&p, "test/s11/local.tl");
+  e = body(&p, "local");
+  check(e->kind == CUBICAL && e->as.cube.form == TRUNCATION &&
+        spells(e->as.cube.first->at, "P") && spells(e->as.cube.second->at, "h") &&
+        !e->as.cube.args[0], "local proposition certificate");
+  e = body(&p, "example");
+  check(e->kind == CUBICAL && e->as.cube.form == SQUASH &&
+        spells(e->as.cube.second->at, "only") && spells(e->as.cube.args[0]->at, "fact") &&
+        spells(e->as.cube.args[1]->at, "u"), "proof comparison operands");
+  free_program(&p);
+}
+
 int main(void) {
   Program p;
   Definition *d;
@@ -222,5 +283,6 @@ int main(void) {
   finite_syntax();
   numeric_syntax();
   gradient_syntax();
+  cubical_syntax();
   return 0;
 }

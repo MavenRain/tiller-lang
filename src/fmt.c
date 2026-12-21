@@ -12,7 +12,7 @@ static Slot level(ExprKind k) {
     case LAMBDA: case ARROW: case PI: return TERM;
     case PATH: case PATHP: case QUOT: case TRANSPORT: case HCOMP:
     case MAKE: case MULTIPLY: case CONTEXT: case FOLD:
-    case PACK: case OBSERVE: case UNFOLD: case NUMERIC: return DOMAIN;
+    case PACK: case OBSERVE: case UNFOLD: case NUMERIC: case CUBICAL: return DOMAIN;
     case APPLY: return APPLICATION;
     default: return ATOM;
   }
@@ -60,16 +60,28 @@ static void mark(const Expr *e, Slot need, Marks *m, const Scope *env) {
         mark(e->as.path.from, ATOM, m, env);
         mark(e->as.path.to, ATOM, m, env);
         return;
-      case TRANSPORT: case HCOMP:
-        mark(e->as.comp.type, ATOM, m, env);
-        for (wall = e->as.comp.walls; wall; wall = wall->next) {
+      case CUBICAL: case TRANSPORT: case HCOMP:
+        if (e->kind == CUBICAL) {
+          mark(e->as.cube.first, TERM, m, env);
+          if (e->as.cube.second) mark(e->as.cube.second, TERM, m, env);
+          wall = e->as.cube.walls;
+        } else {
+          mark(e->as.comp.type, ATOM, m, env);
+          wall = e->as.comp.walls;
+        }
+        for (; wall; wall = wall->next) {
           for (face = wall->face; face; face = face->next) {
             mark(face->dim, ATOM, m, env);
             mark(face->end, ATOM, m, env);
           }
           mark(wall->tube, TERM, m, env);
+          if (wall->part) mark(wall->part, TERM, m, env);
         }
-        mark(e->as.comp.base, ATOM, m, env);
+        if (e->kind == CUBICAL) {
+          unsigned i;
+          for (i = 0; i < 5 && e->as.cube.args[i]; i++)
+            mark(e->as.cube.args[i], ATOM, m, env);
+        } else mark(e->as.comp.base, ATOM, m, env);
         return;
       case QUOT:
         for (field = e->as.quot.fields; field; field = field->next)

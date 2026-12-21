@@ -1,0 +1,1 @@
+def fake : (A : Type) -> ((x : A) -> Path A x x) -> Equiv [A, A] := fun (A : Type) => fun (p : (x : A) -> Path A x x) => equiv [A, A] (fun (x : A) => x) (fun (x : A) => x) p (fun (x : A) => refl) (fun (x : A) => refl)

@@ -1,0 +1,1 @@
+def different : (A : Type) -> (x : A) -> (p : TwPath [A] x x) -> (q : TwPath [A] x x) -> Path (TwPath [A] x x) p q := fun (A : Type) => fun (x : A) => fun (p : TwPath [A] x x) => fun (q : TwPath [A] x x) => refl

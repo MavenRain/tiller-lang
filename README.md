@@ -2,7 +2,12 @@
 
 tiller is a language in development for Representation Engineering on GGUF models. Its design calls for a total, univalent, cubical kernel, an augmented GGUF target and hash-based zero-knowledge proofs of execution.
 
-**S10 compresses proofs of fixed-point executions to 189,876 bytes.**
+**S11 transports a matrix and a program between equivalent layouts.**
+Try [the example](examples/layout.tl) without a model. It checks a pair
+of inverse coordinate changes and transports the reader through the
+resulting universe path. See [Glue and univalence](docs/KERNEL.md#glue-and-univalence)
+and the [primitive twisted interval](docs/KERNEL.md#twisted-paths).
+
 Start with the [reading example](examples/read.tl) for the forward pass,
 mean difference, PCA and linear probes. Then [change the activation](examples/control.tl),
 [decode up to two pieces](docs/RUN.md#greedy-generation) or
@@ -64,6 +69,20 @@ the update without changing any rows.
 
 The transport file checks eight declarations and discharges six laws. The Boolean example checks thirteen declarations and discharges five laws. The original S1 files illustrate syntax. Checking them reports undefined `Frame` at 2:16 in `laws.tl` and undefined `Toggle` at 2:42 in `syntax.tl`.
 
+## Try a change of layout
+
+```text
+build/langc check --json examples/layout.tl
+build/langc run examples/layout.tl moved recovered score
+```
+
+The first axis varies fastest. Moving from shape `[3, 2]` to `[2, 3]`
+places the first entry of each row side by side. The inverse recovers
+all six original entries. The transported reader returns 1541/256.
+The [execution guide](docs/RUN.md#changing-a-layout) shows the
+ordered outputs and proof commands. The [defined category](test/s3/tw2.tl)
+and [the primitive](test/s11/twisted.tl) have separate tests.
+
 ## Try steering
 
 Use a fresh output path. The example applies half the difference between
@@ -103,6 +122,7 @@ learned factors. See [training and error measurements](docs/RUN.md#training-a-pr
 | `prelude/llama.tl` | Fixed point tensor operations, one llama block and readers |
 | `prelude/control.tl` | Activation control, projection, ablation, weight orthogonalisation and greedy generation |
 | `prelude/train.tl` | Logistic probe, representation targets and bounded LoRRA steps |
+| `examples/layout.tl` | A checked coordinate equivalence and transported reader |
 | `docs/RUN.md` | Traces, reading methods, steering, greedy generation and error measurements |
 | `docs/PROOF.md` | Execution proofs, statement bindings, parameters, measured sizes and limitations |
 | `docs/WHIR.md` | TPW1 recursive verification, commitments and complete wire format |

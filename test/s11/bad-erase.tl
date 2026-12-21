@@ -1,0 +1,1 @@
+def bad : (A : Type) -> (h : (x : A) -> Path A x x) -> Path (Equiv [A, A]) (equiv [A, A] (fun (x : A) => x) (fun (x : A) => x) h h (fun (x : A) => refl)) (idEquiv [A]) := fun (A : Type) => fun (h : (x : A) -> Path A x x) => refl

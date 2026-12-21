@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"GLUE_BASE","def":"bad","line":1,"col":123,"message":"partial element does not map to the base","hint":"check the forward image on this face"}]}

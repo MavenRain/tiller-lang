@@ -1,0 +1,8 @@
+-- Project all five fields before specializing the universe path.
+def induced : (A : Type) -> (B : Type) -> Path Type A B -> Equiv [A, B] := fun (A : Type) => fun (B : Type) => fun (p : Path Type A B) => equiv [A, B] (forward [pathEquiv [p]]) (inverse [pathEquiv [p]]) (section [pathEquiv [p]]) (retract [pathEquiv [p]]) (coherence [pathEquiv [p]])
+def test fields : (A : Type) -> (B : Type) -> (p : Path Type A B) -> Path (Equiv [A, B]) (induced A B p) (pathEquiv [p]) := fun (A : Type) => fun (B : Type) => fun (p : Path Type A B) => refl
+def test specialize : (A : Type) -> (B : Type) -> (e : Equiv [A, B]) -> Path (Equiv [A, B]) (induced A B (ua [e])) e := fun (A : Type) => fun (B : Type) => fun (e : Equiv [A, B]) => refl
+def test stationary : (A : Type) -> Path (Equiv [A, A]) (induced A A refl) (idEquiv [A]) := fun (A : Type) => refl
+def box : (A : Type) -> (B : Type) -> I -> (I -> Equiv [A, B]) -> Equiv [A, B] := fun (A : Type) => fun (B : Type) => fun (j : I) => fun (h : I -> Equiv [A, B]) => equiv [A, B] (forward [hcomp (Equiv [A, B]) {j = i0 => h} (h i0)]) (inverse [hcomp (Equiv [A, B]) {j = i0 => h} (h i0)]) (section [hcomp (Equiv [A, B]) {j = i0 => h} (h i0)]) (retract [hcomp (Equiv [A, B]) {j = i0 => h} (h i0)]) (coherence [hcomp (Equiv [A, B]) {j = i0 => h} (h i0)])
+def test face : (A : Type) -> (B : Type) -> (h : I -> Equiv [A, B]) -> Path (Equiv [A, B]) (box A B i0 h) (h i1) := fun (A : Type) => fun (B : Type) => fun (h : I -> Equiv [A, B]) => refl
+def test empty : (A : Type) -> (B : Type) -> (h : I -> Equiv [A, B]) -> Path (Equiv [A, B]) (box A B i1 h) (h i0) := fun (A : Type) => fun (B : Type) => fun (h : I -> Equiv [A, B]) => refl

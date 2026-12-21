@@ -1,4 +1,5 @@
 #include "circuit.h"
+#include "cubical.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -170,12 +171,13 @@ static void mismatch(Kernel *k, Expr *e) {
          "check the annotation, arguments and universe levels");
 }
 
-static void boundary(Kernel *k, Expr *e) {
+static void boundary(Kernel *k, Expr *e, Value *path) {
   refuse(k, e->at.start, "PATH_BOUNDARY", "path does not match its endpoints",
+         path->kind == TWISTED_TYPE ? "check the values at left [i0] and right [i0]" :
          "check the values at i0 and i1");
 }
 
-static Term type_of(Kernel *k, Binding *env, Expr *e) {
+Term type_of(Kernel *k, Binding *env, Expr *e) {
   Term t = evaluate(k, env, e, NULL);
   if (t.type->kind != UNIVERSE && t.type != &sort)
     refuse(k, e->at.start, "TYPE_EXPECTED", "expected a type",
@@ -183,11 +185,12 @@ static Term type_of(Kernel *k, Binding *env, Expr *e) {
   return t;
 }
 
-/* I is a separate sort. An interval-indexed family of fibrant types
- * still has a fibrant function type. I itself never inhabits Type. */
+/* Dimensions are separate sorts. A family of fibrant types indexed by
+ * either interval still has a fibrant function type. */
 static Value *product_sort(Term domain, Term codomain) {
   if (codomain.type == &sort) return &sort;
-  if (domain.type == &sort) return domain.value == &interval ? codomain.type : &sort;
+  if (domain.type == &sort)
+    return domain.value == &interval || domain.value == &twisted ? codomain.type : &sort;
   return domain.type->as.level > codomain.type->as.level ? domain.type : codomain.type;
 }
 
@@ -218,16 +221,21 @@ static Term abstraction(Kernel *k, Binding *env, Expr *e, Value *want) {
   if (want && want->kind == PRODUCT) {
     if (!convert(k, dom, want->as.bind.domain)) mismatch(k, annotation);
     goal = instantiate(k, want, x);
-  } else if (want && want->kind == PATH_TYPE) {
-    if (dom != &interval) mismatch(k, annotation);
+  } else if (want && (want->kind == PATH_TYPE || want->kind == TWISTED_TYPE)) {
+    if (dom != (want->kind == PATH_TYPE ? &interval : &twisted)) mismatch(k, annotation);
     goal = apply(k, want->as.path.family, x, NULL);
   } else if (want) mismatch(k, e);
   env = extend(k, env, e->as.lambda.name, (Term){dom, x});
   body = evaluate(k, env, e->as.lambda.body, goal);
   fn = bind_value(k, FUNCTION, dom, x, body.value);
-  if (want && want->kind == PATH_TYPE) {
-    if (!convert(k, instantiate(k, fn, &zero), want->as.path.start) ||
-        !convert(k, instantiate(k, fn, &one), want->as.path.end)) boundary(k, e);
+  if (want && (want->kind == PATH_TYPE || want->kind == TWISTED_TYPE)) {
+    Value *start_end = dom == &interval ? &zero : &low;
+    Value *finish_end = dom == &interval ? &one : &high;
+    if (!convert_at(k, apply(k, want->as.path.family, start_end, NULL),
+                    instantiate(k, fn, start_end), want->as.path.start) ||
+        !convert_at(k, apply(k, want->as.path.family, finish_end, NULL),
+                    instantiate(k, fn, finish_end), want->as.path.end))
+      boundary(k, e, want);
   }
   if (!want) want = bind_value(k, PRODUCT, dom, x, body.type);
   return (Term){want, fn};
@@ -240,11 +248,17 @@ static Term application(Kernel *k, Binding *env, Expr *e) {
   if (k->record && (fn.type->kind != PRODUCT || fn.type->as.bind.var))
     k->record->simple = 0;
   if (fn.type->kind == PRODUCT) {
+    Value *res;
     x = evaluate(k, env, arg, fn.type->as.bind.domain).value;
-    return (Term){instantiate(k, fn.type, x), apply(k, fn.value, x, NULL)};
+    res = apply(k, fn.value, x, NULL);
+    if (res->kind == NEUTRAL_APP && fn.value->kind != FUNCTION &&
+        !(fn.value->kind == SWAPPED && fn.value->as.swap.path) &&
+        fn.value->kind != TWISTED)
+      res->as.app.arg_type = fn.type->as.bind.domain;
+    return (Term){instantiate(k, fn.type, x), res};
   }
-  if (fn.type->kind == PATH_TYPE) {
-    x = evaluate(k, env, arg, &interval).value;
+  if (fn.type->kind == PATH_TYPE || fn.type->kind == TWISTED_TYPE) {
+    x = evaluate(k, env, arg, fn.type->kind == PATH_TYPE ? &interval : &twisted).value;
     return (Term){apply(k, fn.type->as.path.family, x, NULL), apply(k, fn.value, x, fn.type)};
   }
   refuse(k, e->at.start, "TYPE_APPLY", "expected a function or path",
@@ -254,20 +268,28 @@ static Term application(Kernel *k, Binding *env, Expr *e) {
 
 /* Return the sort of a generic fiber and its semantic family. Abstracting
  * the application preserves the endpoints of a neutral path in a universe. */
-static Term family(Kernel *k, Binding *env, Expr *e) {
+Term family(Kernel *k, Binding *env, Expr *e, Value *dimension) {
   Term f = evaluate(k, env, e, NULL);
-  Value *i = fresh(k), *level = NULL, *path = NULL, *fiber;
-  if (f.type->kind == PRODUCT && f.type->as.bind.domain == &interval)
-    level = instantiate(k, f.type, i);
-  if (f.type->kind == PATH_TYPE) {
+  Value *i = fresh(k), *level = NULL, *path = NULL, *fiber, *dom = NULL;
+  if (f.type->kind == PRODUCT) {
+    dom = f.type->as.bind.domain;
+    if (dom == &interval || dom == &twisted) level = instantiate(k, f.type, i);
+  } else if (f.type->kind == PATH_TYPE || f.type->kind == TWISTED_TYPE) {
+    dom = f.type->kind == PATH_TYPE ? &interval : &twisted;
     path = f.type;
     level = apply(k, path->as.path.family, i, NULL);
   }
-  if (!level || (level->kind != UNIVERSE && level != &sort))
+  if (level) level = reduce_index(k, level);
+  if ((dom != &interval && dom != &twisted) || (dimension && dom != dimension) ||
+      !level || (level->kind != UNIVERSE && level != &sort)) {
+    if ((dimension ? dimension : dom) == &twisted)
+      refuse(k, e->at.start, "TYPE_FAMILY", "expected a family of types over Tw [2]",
+             "use a twisted family or a twisted path in a universe");
     refuse(k, e->at.start, "TYPE_FAMILY", "expected a family of types over I",
            "use an I-indexed type or a path in a universe");
-  fiber = apply(k, f.value, i, path);
-  return (Term){level, bind_value(k, FUNCTION, &interval, i, fiber)};
+  }
+  fiber = reduce_index(k, apply(k, f.value, i, path));
+  return (Term){level, bind_value(k, FUNCTION, dom, i, fiber)};
 }
 
 static Term path(Kernel *k, Binding *env, Expr *e) {
@@ -276,23 +298,33 @@ static Term path(Kernel *k, Binding *env, Expr *e) {
   if (e->kind == PATH) {
     f = type_of(k, env, e->as.path.type);
     f.value = constant(k, f.value);
-  } else f = family(k, env, e->as.path.type);
+  } else f = family(k, env, e->as.path.type, &interval);
   a = evaluate(k, env, e->as.path.from, apply(k, f.value, &zero, NULL)).value;
   b = evaluate(k, env, e->as.path.to, apply(k, f.value, &one, NULL)).value;
   return (Term){f.type, path_type(k, f.value, a, b)};
 }
 
 static Term reflexivity(Kernel *k, Expr *e, Value *want) {
-  Value *f, *a;
-  if (!want || want->kind != PATH_TYPE)
+  Value *f, *a, *v;
+  if (!want || (want->kind != PATH_TYPE && want->kind != TWISTED_TYPE))
     refuse(k, e->at.start, "TYPE_REFL", "refl needs a path type",
            "give refl an expected Path or constant PathP");
   f = want->as.path.family;
-  if (!convert(k, f, constant(k, apply(k, f, &zero, NULL))))
+  if (want->kind == TWISTED_TYPE) {
+    v = apply(k, f, &low, NULL);
+    if (!convert(k, f, bind_value(k, FUNCTION, &twisted, NULL, v)))
+      refuse(k, e->at.start, "PATH_FAMILY", "refl needs a constant family",
+             "give a dimension lambda in the specified family");
+    a = want->as.path.start;
+    if (!convert_at(k, v, a, want->as.path.end)) boundary(k, e, want);
+    return (Term){want, bind_value(k, FUNCTION, &twisted, NULL, a)};
+  }
+  v = apply(k, f, &zero, NULL);
+  if (!convert(k, f, constant(k, v)))
     refuse(k, e->at.start, "PATH_FAMILY", "refl needs a constant family",
            "give a dimension lambda in the specified family");
   a = want->as.path.start;
-  if (!convert(k, a, want->as.path.end)) boundary(k, e);
+  if (!convert_at(k, v, a, want->as.path.end)) boundary(k, e, want);
   return (Term){want, constant(k, a)};
 }
 
@@ -306,7 +338,7 @@ static int is_dimension(Kernel *k, Value *d) {
   return ok;
 }
 
-static System *cofibration(Kernel *k, Binding *env, Face *f) {
+System *cofibration(Kernel *k, Binding *env, Face *f) {
   System *result = wall(k, NULL, NULL, NULL);
   for (; f; f = f->next) {
     Value *dim = evaluate(k, env, f->dim, &interval).value;
@@ -322,7 +354,7 @@ static System *cofibration(Kernel *k, Binding *env, Face *f) {
   return result;
 }
 
-static Binding *on_face(Kernel *k, Binding *env, Assignment *face) {
+Binding *on_face(Kernel *k, Binding *env, Assignment *face) {
   Binding *out = NULL, **tail = &out;
   if (!face) return env;
   for (; env; env = env->next) {
@@ -346,7 +378,7 @@ static System *check_walls(Kernel *k, Binding *env, Wall *w, Value *type, Value 
       Value *fiber = substitute(k, type, s->face);
       Value *tube = evaluate(k, local, w->tube, arrow(k, &interval, fiber)).value;
       Value *cap = substitute(k, base, s->face);
-      if (!convert(k, apply(k, tube, &zero, NULL), cap))
+      if (!convert_at(k, fiber, apply(k, tube, &zero, NULL), cap))
         refuse(k, w->tube->at.start, "COMP_BASE", "tube disagrees with the base at i0",
                "match the base on this face");
       if (!compatible(k, walls, s->face, tube))
@@ -360,13 +392,21 @@ static System *check_walls(Kernel *k, Binding *env, Wall *w, Value *type, Value 
 
 static Term kan(Kernel *k, Binding *env, Expr *e) {
   Expr *a = e->as.comp.type;
-  Term t = e->kind == HCOMP ? type_of(k, env, a) : family(k, env, a);
+  Term t = e->kind == HCOMP ? type_of(k, env, a) : family(k, env, a, NULL);
   Value *base;
   System *walls;
   if (t.type == &sort)
     refuse(k, a->at.start, "KAN_TYPE", "operation requires a fibrant type",
            "use a type in a universe instead of the dimension sort");
   if (e->kind == TRANSPORT) {
+    if (t.value->as.bind.domain == &twisted) {
+      Value *i = fresh(k);
+      Value *l = line(k, i, apply(k, t.value, leg(k, LEFT_LEG, i), NULL));
+      Value *r = line(k, i, apply(k, t.value, leg(k, RIGHT_LEG, i), NULL));
+      base = evaluate(k, env, e->as.comp.base, apply(k, t.value, &low, NULL)).value;
+      base = coerce(k, l, base, TO_ONE);
+      return (Term){apply(k, t.value, &high, NULL), coerce(k, r, base, TO_ZERO)};
+    }
     base = evaluate(k, env, e->as.comp.base, apply(k, t.value, &zero, NULL)).value;
     return (Term){apply(k, t.value, &one, NULL), transport(k, t.value, base)};
   }
@@ -380,6 +420,7 @@ static Term kan(Kernel *k, Binding *env, Expr *e) {
 Term evaluate(Kernel *k, Binding *env, Expr *e, Value *want) {
   Term t = {0};
   enter(k);
+  if (want) want = reduce_index(k, want);
 term:
   if (k->record && e->kind != NAME && e->kind != GROUP && e->kind != APPLY)
     k->record->simple = 0;
@@ -398,6 +439,7 @@ term:
     case PATH: case PATHP: t = path(k, env, e); break;
     case REFL: t = reflexivity(k, e, want); break;
     case TRANSPORT: case HCOMP: t = kan(k, env, e); break;
+    case CUBICAL: t = cubical_term(k, env, e, want); break;
     case NUMBER:
       refuse(k, e->at.start, "STATIC_NUMBER", "a numeral is not a data value",
              "use a quotient constructor or a static bound");
@@ -407,6 +449,9 @@ term:
     case MAKE: case CONTEXT: case FOLD: case MULTIPLY:
     case OBSERVE: case UNFOLD: case PACK: t = data_term(k, env, e); break;
   }
+  t.type = reduce_index(k, t.type);
+  if (t.type == &interval || t.type == &twisted || t.type == &sort || t.type->kind == UNIVERSE)
+    t.value = reduce_index(k, t.value);
   if (want && !convert(k, t.type, want)) mismatch(k, e);
   leave(k);
   return t;
@@ -513,14 +558,14 @@ static void declarations(Kernel *k) {
       spend(k);
       result = result->as.bind.body;
     }
-    if (d->role != ORDINARY && result->kind != PATH_TYPE)
+    if (d->role != ORDINARY && result->kind != PATH_TYPE && result->kind != TWISTED_TYPE)
       refuse(k, d->type->at.start, "OBLIGATION_TYPE", "obligation needs a path result",
              "state a Path or PathP, optionally under products");
     *bucket = extend(k, *bucket, d->name, (Term){type, t.value});
     if (k->circuit) circuit_binding(k, t.value);
     p->typed++;
-    if (step) step->law = result->kind == PATH_TYPE;
-    if (result->kind == PATH_TYPE) p->laws++;
+    if (step) step->law = result->kind == PATH_TYPE || result->kind == TWISTED_TYPE;
+    if (result->kind == PATH_TYPE || result->kind == TWISTED_TYPE) p->laws++;
     if (d->role == TEST) p->tests++;
   }
 }

@@ -1000,6 +1000,131 @@ static void proof_cases(int whir) {
          whir ? "s10" : "s9");
 }
 
+#define S11(name, code) CASE("test/s11/" name, "test/s11/" name ".tl", code)
+
+static void cubical_cases(void) {
+  const char *category[] = {"langc", "--prelude", "test/s3/tw2.tl", "run",
+                            "test/s11/category.tl", "swapped", NULL};
+  const char *cycle[] = {"langc", "run", "test/s11/cycle.tl", "next", "previous", "peak", NULL};
+  prelude = "test/s3/tw2.tl";
+  S11("category", "");
+  prelude = NULL;
+  command(category, 0, OUT, "");
+  same(OUT, "test/s11/category.run.json");
+  S11("twisted", "");
+  S11("open-tw", "");
+  S11("tw-apex", "");
+  S11("tw-apply", "");
+  S11("tw-cover", "");
+  S11("tw-spine", "");
+  S11("tw-outer", "");
+  S11("tw-constant", "");
+  S11("tw-kan", "");
+  S11("glue", "");
+  S11("univalence", "");
+  S11("kan", "");
+  S11("tensor-eta", "");
+  S11("fiber", "");
+  S11("derived", "");
+  S11("specialize", "");
+  S11("compose", "");
+  S11("project", "");
+  S11("coherence", "");
+  S11("local", "");
+  CASE("test/s11/group", "test/s11/group.fmt", "");
+  S11("cycle", "");
+  command(cycle, 0, OUT, "");
+  same(OUT, "test/s11/cycle.run.json");
+  prelude = "test/s11/cycle.tl";
+  S11("links", "");
+  prelude = NULL;
+  CASE("examples/layout", "examples/layout.tl", "");
+  S11("tw-size", "TW_SIZE 1:17");
+  S11("tw-sort", "TYPE_MISMATCH 1:24");
+  S11("tw-face", "TYPE_MISMATCH 1:79");
+  S11("tw-middle", "PATH_BOUNDARY 1:51");
+  S11("tw-end", "PATH_BOUNDARY 1:34");
+  S11("tw-refl", "PATH_BOUNDARY 1:31");
+  S11("tw-bad-family", "PATH_FAMILY 2:92");
+  S11("tw-swap", "TW_SWAP 1:47");
+  S11("tw-neutral", "PATH_BOUNDARY 1:208");
+  S11("tw-peak", "PATH_BOUNDARY 1:155");
+  S11("tw-goal", "TW_GOAL 1:20");
+  S11("tw-family", "TYPE_FAMILY 1:134");
+  S11("tw-result", "TYPE_FAMILY 1:74");
+  S11("tw-transport", "TYPE_FAMILY 1:26");
+  S11("bad-leg", "PATH_BOUNDARY 1:111");
+  S11("tw-interior", "PATH_BOUNDARY 2:122");
+  S11("tensor-order", "PATH_BOUNDARY 3:103");
+  S11("bad-level", "EQUIV_LEVEL 1:45");
+  S11("bad-domain", "KAN_TYPE 1:26");
+  S11("bad-witness", "EQUIV_TYPE 1:65");
+  S11("bad-map", "TYPE_MISMATCH 1:121");
+  S11("bad-inverse", "PATH_BOUNDARY 4:69");
+  S11("bad-retract", "PATH_BOUNDARY 5:87");
+  S11("bad-triangle", "PATH_BOUNDARY 1:213");
+  S11("bad-ua", "PATH_BOUNDARY 1:156");
+  S11("bad-target", "GLUE_TARGET 1:123");
+  S11("bad-overlap", "GLUE_OVERLAP 1:166");
+  S11("bad-base", "GLUE_BASE 1:123");
+  S11("bad-empty", "NAME_UNKNOWN 1:131");
+  S11("bad-hidden", "GLUE_TARGET 1:115");
+  S11("bad-family", "PATH_FAMILY 1:101");
+  S11("bad-part", "GLUE_PART 2:243");
+  S11("bad-erase", "PATH_BOUNDARY 1:225");
+  S11("bad-coherence", "PATH_BOUNDARY 4:166");
+  S11("bad-trunc", "PATH_BOUNDARY 2:68");
+  S11("bad-prop", "PATH_BOUNDARY 1:153");
+  S11("bad-proof", "TYPE_MISMATCH 1:81");
+  S11("cover-fuel", "CHECK_FUEL 2:1");
+  S11("change", "NAME_UNKNOWN 1:14");
+  S11("reject", "NAME_UNKNOWN 1:14");
+  CASE("test/s11/bad-syntax", NULL, "PARSE_EXPECT 1:57");
+  verify_totals("s11", 25, 317, 174, 83, 41);
+}
+
+#define MATRIX "examples/layout.tl"
+#define LAYOUT_OUTPUTS "moved", "recovered", "score"
+
+static void layout_execution(void) {
+  char dir[] = TEST_BUILD "/layout-XXXXXX";
+  char image[sizeof(dir)+16], proof[sizeof(dir)+16], claim[sizeof(dir)+16];
+  char root[65], manifest[65];
+  const char *run_matrix[] = {"langc", TINY_ARGS, "run", MATRIX, LAYOUT_OUTPUTS, NULL};
+  const char *compile[] = {"langc", TINY_ARGS, "compile", MATRIX, image, LAYOUT_OUTPUTS, NULL};
+  const char *replay[] = {"langc", TINY_ARGS, "run", "--artifact", image, NULL};
+  const char *prove[] = {"langc", TINY_ARGS, "prove", MATRIX, proof, LAYOUT_OUTPUTS, NULL};
+  const char *verify[] = {"langc", TINY_ARGS, "verify", "--claim", claim,
+                          MATRIX, proof, LAYOUT_OUTPUTS, NULL};
+  const char *witness[] = {"langc", "run", MATRIX, "layout", NULL};
+  int whir;
+  current = "S11 layout";
+  require(mkdtemp(dir) != NULL, "fresh layout directory");
+  snprintf(image, sizeof(image), "%s/matrix.gguf", dir);
+  snprintf(claim, sizeof(claim), "%s/run.json", dir);
+  command(witness, 1, OUT, "RUN_OUTPUT");
+  command(run_matrix, 0, OUT, "");
+  same(OUT, "examples/layout.run.json");
+  command(compile, 0, OUT, "");
+  receipt_field("\"program_root\":\"", root);
+  receipt_field("\"weights_commitment\":\"", manifest);
+  command(replay, 0, claim, "");
+  same(claim, "examples/layout.run.json");
+  for (whir = 0; whir <= 1; whir++) {
+    snprintf(proof, sizeof(proof), "%s/matrix.%s", dir, whir ? "tpw" : "tpf");
+    proof_command(whir, prove, 0, OUT, "");
+    proof_command(whir, verify, 0, OUT, "");
+    same(OUT, whir ? "test/s11/layout.tpw.verify.json" : "test/s11/layout.tpf.verify.json");
+    output(OUT, root);
+    output(OUT, manifest);
+    output(OUT, "\"circuit_rows\":7,\"domain_rows\":512");
+    output(OUT, whir ? "\"bytes\":189876" : "\"bytes\":406644");
+    require(!remove(proof), "remove layout proof");
+  }
+  require(!remove(image) && !remove(claim) && !rmdir(dir), "remove layout outputs");
+  puts("s11 layout: source, overlay replay, TPF1 and TPW1 agree");
+}
+
 int main(void) {
   CASE("test/s1/laws", "test/s1/laws.tl", "NAME_UNKNOWN 2:16");
   CASE("test/s0/empty", "test/s0/empty.tl", "");
@@ -1071,6 +1196,8 @@ int main(void) {
   CASE("test/s10/above", "test/s10/above.tl", "");
   CASE("test/s10/odd", "test/s10/odd.tl", "PATH_BOUNDARY 3:43");
   verify_totals("s10", 2, 150, 2, 2, 1);
+  cubical_cases();
+  layout_execution();
   proof_limits();
   proof_cases(0);
   proof_cases(1);

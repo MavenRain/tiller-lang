@@ -251,6 +251,19 @@ observations as [tiller-run-v1](RUN.md#source-executor). It takes no
 source or prelude. A failed check yields an empty trace. The
 [round-trip tests](../test/artifact.c) also reopen each written file.
 
+S11 preserves the wire formats. The [layout example](RUN.md#changing-a-layout)
+is a TIR1 entry with three ordinary outputs. Its reachable source includes
+the coordinate maps, inverse laws and coherence field. The graph also
+retains references that occur only in a chart face, witness or partial
+element. Replay rechecks those dependencies in a fresh kernel. The
+[chart overlay test](../test/artifact.c) changes a coordinate while
+keeping the syntax valid, recomputes the outer digest and checks for
+`ARTIFACT_GRAPH` at replay. The loader also refuses corrupted twisted
+and Glue syntax. Pure reindexing changes the observation order without
+adding tensor payloads to the overlay. The whole base and TWT1 manifest
+are still checked. TLA1 additionally binds an adapter target, whereas
+both execution proof protocols use the TIR1 entry.
+
 Use a writable directory on a filesystem that supports POSIX hard links.
 The compiler writes a private temporary file beside the requested path,
 sets permissions from the caller's umask, calls `fsync`, closes the file

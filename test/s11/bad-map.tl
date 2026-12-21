@@ -1,0 +1,1 @@
+def fake : (A : Type) -> (B : Type) -> Equiv [A, B] := fun (A : Type) => fun (B : Type) => equiv [A, B] (fun (x : A) => x) (fun (y : B) => y) (fun (x : A) => refl) (fun (y : B) => refl) (fun (x : A) => refl)

@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":2,"typed":1,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"GLUE_PART","def":"bad","line":2,"col":243,"message":"partial elements disagree on an intersection","hint":"use matching elements on the common face"}]}

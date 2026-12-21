@@ -1,0 +1,1 @@
+{"schema":"tiller-check-v1","ok":false,"counts":{"parsed":1,"typed":0,"laws_discharged":0,"tests_passed":0,"circuit_rows":0},"diagnostics":[{"code":"EQUIV_LEVEL","def":"high","line":1,"col":45,"message":"equivalence endpoints have different universe levels","hint":"use two types in the same universe"}]}

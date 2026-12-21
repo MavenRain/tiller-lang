@@ -57,6 +57,46 @@ the resulting values through this same executor. The graph omits
 unreachable definitions, including unrelated tests. Check the original
 source to validate every law.
 
+## Changing a layout
+
+The [matrix example](../examples/layout.tl) checks and runs without
+a model. The checker reports 22 definitions, six laws, one test and
+seven rows. Use fresh output paths for compilation and proof issuance.
+
+```text
+build/langc check --json examples/layout.tl
+build/langc run examples/layout.tl moved recovered score
+build/langc --gguf build/tiny.gguf compile examples/layout.tl build/layout.gguf moved recovered score
+build/langc --gguf build/tiny.gguf run --artifact build/layout.gguf
+```
+
+Both shapes have six `Fx [16, 8]` lanes. A matrix entry at column c,
+row r moves from offset `c + 3*r` to `r + 2*c`. Transport moves the
+matrix forward. Transport of a reader takes a column-layout argument
+back to the reader's original domain. The score is `514 - (-1027)`
+in units of 1/256.
+
+| Name | Shape | Raw numerators in [the run line](../examples/layout.run.json) |
+| --- | --- | --- |
+| `moved` | `[2,3]` | `257, -1027, -385, 1538, 514, 7` |
+| `recovered` | `[3,2]` | `257, -385, 514, -1027, 1538, 7` |
+| `score` | `[]` | `1541` |
+
+The equivalence `layout` itself is a kernel witness. Asking `run` for
+it returns `RUN_OUTPUT`. For a permutation whose inverse has a different
+action, run `build/langc run test/s11/cycle.tl next previous peak`.
+
+```text
+build/langc --gguf build/tiny.gguf prove examples/layout.tl build/layout.tpf moved recovered score
+build/langc --gguf build/tiny.gguf verify --claim examples/layout.run.json examples/layout.tl build/layout.tpf moved recovered score
+build/langc --gguf build/tiny.gguf prove --whir examples/layout.tl build/layout.tpw moved recovered score
+build/langc --gguf build/tiny.gguf verify --whir --claim examples/layout.run.json examples/layout.tl build/layout.tpw moved recovered score
+```
+
+The overlay requires a base. Supplying that same file to both proof
+commands binds its complete bytes and manifest even though this matrix
+uses no weight. Both protocols pad seven rows to 512.
+
 ## Proving observations
 
 Use `prove` with the same preludes, model and names as a source run.

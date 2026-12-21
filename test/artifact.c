@@ -651,6 +651,34 @@ static void adapter_failures(void) {
   require(access("none.gguf", F_OK) != 0, "failed adapter wrote a file");
 }
 
+/* The graph includes the maps and their witnesses, both twisted legs,
+ * and the chart whose local element is the only use of a definition. */
+static size_t token_at(const Model *m, const char *text) {
+  const Metadata *ir = field(m, "tiller.program.ir", 9);
+  size_t i, n = strlen(text);
+  for (i = 12 + 8 + 68; i + n <= ir->length; i++)
+    if (!memcmp(ir->value + i, text, n)) return i - 12;
+  require(0, text);
+  return 0;
+}
+
+static void charts(void) {
+  Model m = {0};
+  const char *lib = TEST_ROOT "/test/s11/cycle.tl";
+  const char *file = TEST_ROOT "/test/s11/links.tl";
+  const char *index = "coord [3] 1";
+  COMMAND(0, NULL, BASE, "--prelude", lib, "run", file, "observed");
+  strcpy(expected, reply);
+  COMMAND(0, NULL, BASE, "--prelude", lib, "compile", file, "charts.gguf", "observed");
+  artifact(&m, "charts.gguf", LLAMA, "overlay", 1);
+  /* This edit retains the syntax but invalidates the inverse law. */
+  change_graph(&m, token_at(&m, index) + strlen(index) - 1, "ARTIFACT_GRAPH");
+  change_graph(&m, token_at(&m, "twist ["), "ARTIFACT_GRAPH");
+  change_graph(&m, token_at(&m, " glue [") + 1, "ARTIFACT_GRAPH");
+  gguf_free(&m);
+  require(!remove("charts.gguf"), "remove chart overlay");
+}
+
 static void cleanup(void) {
   static const char *const files[] = {
     "v.gguf", "overlay.gguf", "bundle.gguf", "copy.gguf", "alternate.gguf",
@@ -683,6 +711,10 @@ int main(void) {
   require(written == 4 && refused == 27, "S8 coverage");
   printf("s8 adapters: %u files reloaded, %u refusals, projections and embeddings ok\n",
          written, refused);
+  written = refused = 0;
+  charts();
+  require(written == 1 && refused == 3, "S11 coverage");
+  puts("s11 artifact: chart overlay reloaded, three altered graphs refused");
   cleanup();
   return 0;
 }

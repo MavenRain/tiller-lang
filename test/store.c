@@ -1014,7 +1014,98 @@ static void legacy_store(void) {
   require(!remove(db), db);
 }
 
-/* Store and reload every successful finite fixture and kernel example.
+/* Exercise chart dependencies across two files in the same store. */
+static void cubical_store(void) {
+  char before[DIGEST_SIZE], proposed[DIGEST_SIZE], old[DIGEST_SIZE], actual[DIGEST_SIZE];
+  char trace[DIGEST_SIZE];
+  Model m = {0};
+  const Metadata *ir;
+  db = "cubical.db";
+  invoke(0, "add", "test/s11/cycle.tl", NULL);
+  invoke(0, "add", "test/s11/links.tl", NULL);
+  verify_contents();
+  QUERY("callers", "local");
+  RESULTS(1);
+  require(strstr(reply, "\"payload\"") != NULL, "dependency in local element");
+  QUERY("callers", "sourceEnd");
+  RESULTS(3);
+  QUERY("callers", "copied");
+  RESULTS(3);
+  QUERY("callers", "cycle");
+  RESULTS(2);
+  hash_of("SELECT hash FROM names WHERE name='observed'", old);
+  checksum(db, before);
+  invoke(0, "affected", "test/s11/change.tl", NULL);
+  CHECK("dry_run", 1);
+  CHECK("counts.affected", 14);
+  CHECK("counts.cache_hits", 14);
+  CHECK("counts.rechecked", 13);
+  CHECK("counts.relinked", 1);
+  CHECK("counts.tests", 2);
+  CHECK("counts.proofs", 1);
+  scalar("SELECT count(*) FROM json_each(?1,'$.definitions') WHERE "
+         "value->>'name'='copied' AND value->>'action'='relink'", 1);
+  hash_of("SELECT value->>'hash' FROM json_each(?1,'$.definitions') "
+          "WHERE value->>'name'='observed'", proposed);
+  require(strcmp(proposed, old) != 0, "partial chart change propagates");
+  unchanged(db, before);
+  rejected("affected", "test/s11/reject.tl", 1, "PATH_BOUNDARY", "cycle");
+  rejected("update", "test/s11/reject.tl", 1, "PATH_BOUNDARY", "cycle");
+  change("CREATE TRIGGER stop_chart BEFORE INSERT ON history WHEN NEW.meta="
+         "(SELECT meta FROM names WHERE name='payload') BEGIN SELECT RAISE(ABORT,'stop'); END");
+  rejected("update", "test/s11/change.tl", 2, "STORE_IO", "payload");
+  scalar("SELECT count(*) FROM history", 22);
+  change("DROP TRIGGER stop_chart");
+  change("CREATE TABLE saved AS SELECT * FROM typecache WHERE "
+         "hash=(SELECT hash FROM names WHERE name='copied')");
+  change("DELETE FROM typecache WHERE hash IN (SELECT hash FROM saved)");
+  checksum(db, before);
+  invoke(0, "affected", "test/s11/change.tl", NULL);
+  CHECK("counts.rechecked", 14);
+  CHECK("counts.relinked", 0);
+  unchanged(db, before);
+  invoke(0, "update", "test/s11/change.tl", NULL);
+  CHECK("counts.affected", 14);
+  CHECK("counts.tests", 2);
+  CHECK("counts.proofs", 1);
+  hash_of("SELECT hash FROM names WHERE name='observed'", actual);
+  require(!strcmp(proposed, actual), "cold update matches warm preview");
+  /* The old version is historical now, so checking the new one did not
+   * refill its missing cache entry. Restore the exact original verdict. */
+  change("INSERT INTO typecache SELECT * FROM saved");
+  change("DROP TABLE saved");
+  QUERY("history", "observed");
+  RESULTS(2);
+  require(strstr(reply, old) && strstr(reply, proposed), "partial chart history");
+  audit_changes();
+  invoke(0, "rename", "cycle", "ua");
+  scalar("SELECT count(*) FROM audit", 1);
+  scalar("SELECT count(*) FROM audit WHERE t='names' AND op='UPDATE'", 1);
+  QUERY("callers", "ua");
+  RESULTS(2);
+  verify_contents();
+  round_trip();
+  checksum(db, before);
+  invoke(0, "export", "entry", NULL);
+  external = TINY;
+  invoke(0, "run", "entry/tiller.tl", "observed");
+  checksum("out", trace);
+  invoke_with_outputs(0, "compile", "entry/tiller.tl", "entry.gguf", "observed", NULL, NULL);
+  require(gguf_load(&m, "entry.gguf") == MODEL_OK, "read chart entry");
+  ir = gguf_field(&m, "tiller.program.ir");
+  require(ir && ir->tag == 9 && ir->length > 12+8+68 &&
+          !memcmp(ir->value+12, "TIR1", 4) && !memcmp(ir->value+24, actual, 64),
+          "chart root agrees with store");
+  gguf_free(&m);
+  invoke(0, "run", "--artifact", "entry.gguf");
+  external = NULL;
+  unchanged("out", trace);
+  unchanged(db, before);
+  require(!remove("entry.gguf") && !remove("entry/tiller.tl") && !remove("entry") &&
+          !remove(db), "remove chart store and entry");
+}
+
+/* Store and reload finite fixtures and kernel examples.
  * Each codebase has its own namespace and gets a new SQLite file. */
 static void earlier(void) {
   static const char *cases[] = {
@@ -1026,7 +1117,11 @@ static void earlier(void) {
     "s3/query-equality", "s3/context-laws", "s3/saturation-law", "s3/extremes",
     "s3/parameter", "s3/bisimulation", "s3/frontier", "s3/table-eta", "s3/deep", "s3/layout",
     "s5/arithmetic", "s5/rounding", "s5/compare", "s5/table", "s5/shape", "s5/open",
-    "s5/compact-eta", "s5/max-shape", "s5/wrong-store-shape", "s5/wrong-store-encoding"
+    "s5/compact-eta", "s5/max-shape", "s5/wrong-store-shape", "s5/wrong-store-encoding",
+    "s11/twisted", "s11/tw-kan", "s11/glue", "s11/univalence", "s11/kan", "s11/tensor-eta",
+    "s11/fiber", "s11/derived", "s11/project", "s11/local", "s11/group", "s11/open-tw",
+    "s11/specialize", "s11/compose", "s11/tw-apex", "s11/tw-apply", "s11/tw-cover",
+    "s11/tw-spine", "s11/tw-outer", "s11/tw-constant", "s11/coherence"
   };
   size_t i;
   db = "example.db";
@@ -1080,6 +1175,7 @@ int main(void) {
   inference_store();
   control_store();
   training_store();
+  cubical_store();
   require(!remove("out") && !remove("err") && !remove("view") && !remove("copy"), "cleanup");
   require(!chdir(root) && !remove(dir), "remove test directory");
   puts("s4 store: queries, aliases, one-row rename, rollback, cache and round trips ok");
@@ -1087,5 +1183,6 @@ int main(void) {
   puts("s6 store: forward pass, model and type changes, rollback and reading export ok");
   puts("s7 store: control, generation, joint edit, one-row rename and export ok");
   puts("s8 store: slopes, rollback, joint edit, gradient history and adapter export ok");
+  puts("s11 store: chart dependencies, preview, rollback, rename, export and replay ok");
   return 0;
 }

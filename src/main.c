@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define LANGC_VERSION "0.10.0-s10"
+#define LANGC_VERSION "0.11.0-s11"
 
 typedef struct {
   const char *model, *prelude[2];

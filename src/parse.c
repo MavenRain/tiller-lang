@@ -312,7 +312,7 @@ static Expr *quotient(Parser *s, unsigned depth) {
   return e;
 }
 
-static int walls(Parser *s, unsigned depth, Wall **tail) {
+static int walls(Parser *s, unsigned depth, Wall **tail, int parts) {
   if (accept(s, TOK_RBRACE)) return 1;
   if (!room(s, depth)) return 0;
   do {
@@ -337,6 +337,12 @@ static int walls(Parser *s, unsigned depth, Wall **tail) {
       return 0;
     w->tube = term(s, depth + 1);
     if (!w->tube) return 0;
+    if (parts) {
+      if (!expect(s, TOK_COLON, "expected : before the partial element",
+                  "write an equivalence followed by : and a term")) return 0;
+      w->part = term(s, depth + 1);
+      if (!w->part) return 0;
+    }
     *tail = w;
     tail = &w->next;
   } while (accept(s, TOK_COMMA));
@@ -351,7 +357,7 @@ static Expr *kan(Parser *s, unsigned depth) {
   if (!e->as.comp.type) return NULL;
   if (e->kind == HCOMP &&
       (!expect(s, TOK_LBRACE, "expected {", "enclose the walls in braces") ||
-       !walls(s, depth, &e->as.comp.walls))) return NULL;
+       !walls(s, depth, &e->as.comp.walls, 0))) return NULL;
   e->as.comp.base = atom(s, depth);
   if (!e->as.comp.base) return NULL;
   e->at.end = s->end;
@@ -484,9 +490,65 @@ static Expr *numeric(Parser *s, unsigned depth, NumericForm form) {
   return e;
 }
 
+static int cube_head(Parser look, CubicalForm *form) {
+  static const struct { const char *name; CubicalForm form; } forms[] = {
+    {"Tw", TW_SORT}, {"left", TW_LEFT}, {"right", TW_RIGHT}, {"swap", TW_SWAP},
+    {"TwPath", TW_PATH}, {"TwPathP", TW_PATHP}, {"twist", TW_PAIR},
+    {"Equiv", EQ_TYPE}, {"equiv", EQ_MAKE}, {"idEquiv", EQ_ID},
+    {"forward", EQ_FORWARD}, {"inverse", EQ_INVERSE}, {"section", EQ_SECTION},
+    {"retract", EQ_RETRACT}, {"coherence", EQ_COHERENCE}, {"pathEquiv", EQ_LINE},
+    {"ua", EQ_UA}, {"Glue", GL_TYPE}, {"glue", GL_INTRO}, {"unglue", GL_ELIM},
+    {"isProp", IS_PROP}, {"Trunc", TRUNCATION}, {"squash", SQUASH}
+  };
+  Span word = look.tok.at;
+  size_t i, n = word.end - word.start.offset;
+  advance(&look);
+  if (look.tok.kind != TOK_LS) return 0;
+  for (i = 0; i < sizeof(forms)/sizeof(forms[0]); i++) {
+    if (n == strlen(forms[i].name) &&
+        !memcmp(look.in.source + word.start.offset, forms[i].name, n)) {
+      *form = forms[i].form;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static Expr *cubical(Parser *s, unsigned depth, CubicalForm form) {
+  Expr *e = node(s, CUBICAL, s->tok.at.start);
+  unsigned count = 0, i;
+  if (!e || !room(s, depth)) return NULL;
+  e->as.cube.form = form;
+  advance(s);
+  advance(s);
+  e->as.cube.first = term(s, depth + 1);
+  if (!e->as.cube.first) return NULL;
+  if (form == EQ_TYPE || form == EQ_MAKE || form == TRUNCATION || form == SQUASH) {
+    if (!expect(s, TOK_COMMA, "expected a comma", form == TRUNCATION || form == SQUASH ?
+                "supply the proposition witness after the type" : "separate the two endpoint types"))
+      return NULL;
+    e->as.cube.second = term(s, depth + 1);
+    if (!e->as.cube.second) return NULL;
+  }
+  if (!expect(s, TOK_RS, "expected ]", "close the cubical arguments")) return NULL;
+  if (form == GL_TYPE || form == GL_INTRO || form == GL_ELIM) {
+    if (!expect(s, TOK_LBRACE, "expected {", "enclose the Glue charts in braces") ||
+        !walls(s, depth, &e->as.cube.walls, form == GL_INTRO)) return NULL;
+    count = form == GL_TYPE ? 0 : 1;
+  } else if (form == TW_PATH || form == TW_PATHP || form == TW_PAIR || form == SQUASH) count = 2;
+  else if (form == EQ_MAKE) count = 5;
+  for (i = 0; i < count; i++) {
+    e->as.cube.args[i] = atom(s, depth);
+    if (!e->as.cube.args[i]) return NULL;
+  }
+  e->at.end = s->end;
+  return e;
+}
+
 static Expr *term(Parser *s, unsigned depth) {
   Expr *e;
   NumericForm form;
+  CubicalForm cube;
   if (s->tok.kind == TOK_LP && starts_pi(*s)) return binder(s, depth, PI);
   switch (s->tok.kind) {
     case TOK_FUN: return binder(s, depth, LAMBDA);
@@ -502,6 +564,7 @@ static Expr *term(Parser *s, unsigned depth) {
     case TOK_TRANSPORT: case TOK_HCOMP: e = kan(s, depth); break;
     default:
       if (s->tok.kind == TOK_NAME && numeric_head(*s, &form)) e = numeric(s, depth, form);
+      else if (s->tok.kind == TOK_NAME && cube_head(*s, &cube)) e = cubical(s, depth, cube);
       else e = application(s, depth);
       break;
   }

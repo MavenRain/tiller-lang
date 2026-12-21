@@ -66,12 +66,24 @@ term        = "fun" "(" name ":" term ")" "=>" term
             | domain [ "->" term ]
 domain      = application | "Path" atom atom atom | "PathP" atom atom atom
             | "transport" atom atom | "hcomp" atom system atom | quotient
-            | operation | numeric
+            | operation | numeric | cubical
 application = atom { atom }
 atom        = name | number | "refl" | "(" term ")"
 system      = "{" [ wall { "," wall } ] "}"
 wall        = test { "&" test } "=>" term
 test        = atom "=" atom
+cubical     = ("Tw" | "left" | "right" | "swap") "[" term "]"
+            | ("TwPath" | "TwPathP" | "twist") "[" term "]" atom atom
+            | "Equiv" "[" term "," term "]"
+            | "equiv" "[" term "," term "]" atom atom atom atom atom
+            | ("idEquiv" | "ua" | "pathEquiv") "[" term "]"
+            | ("forward" | "inverse" | "section" | "retract" | "coherence") "[" term "]"
+            | "Glue" "[" term "]" system
+            | "glue" "[" term "]" "{" [ part { "," part } ] "}" atom
+            | "unglue" "[" term "]" system atom
+            | "isProp" "[" term "]" | "Trunc" "[" term "," term "]"
+            | "squash" "[" term "," term "]" atom atom
+part        = test { "&" test } "=>" term ":" term
 quotient    = "quot" "(" signature ")" "by" application
 signature   = ( "cell" | "cocell" ) "{" [ field { "," field } ] "}"
               [ "where" "{" equation { "," equation } "}" ]
@@ -103,7 +115,7 @@ quoted      = '"' { printable ASCII other than '"' } '"'
 
 * The role is present only before a separate name. The marker words can
   still be identifiers. See [ordinary names](../test/s4/roles.tl).
-  A marked declaration must end in a path after leading products.
+  A marked declaration must end in an ordinary or twisted path after leading products.
   An unmarked declaration with that result is a law.
   See the [stored obligations](../test/s4/ledger.tl).
 * A declaration ends at the next `def`, `monoid` or EOF. Newlines have no grammatical
@@ -131,9 +143,35 @@ quoted      = '"' { printable ASCII other than '"' } '"'
   application is checked against one of the forms below.
 
 The parser permits 128 nested groups, binder scopes, arrow codomains,
-tubes, field annotations and clause bodies along a branch. It processes
+tubes, cubical arguments, field annotations and clause bodies along a branch. It processes
 flat applications, rows, field lists, equations and declarations
 iteratively.
+
+## Cubical forms
+
+The heads in `cubical` have special meaning only before `[`. Names such
+as `forward` and `swap` remain available. Inside the brackets use full
+terms. Outside use atoms, with parentheses around a compound argument.
+For example, write `(forward [e]) x` and `transport (ua [e]) x`.
+
+* `Tw [2]` accepts only 2. The ends are `left [i0]` and `right [i0]`.
+  Both legs at `i1` give the middle. A `TwPath [A] x y` or `TwPathP [F] x y`
+  accepts a lambda over `Tw [2]` or `twist [m] p q` with legs from x and y
+  to m. Use `swap [s]` on a point or twisted path. In `transport F a` a
+  twisted family runs from the left end through the middle to the right.
+  Faces and `hcomp` tubes still use `I`.
+* `equiv [A, B] f g s r c` has the two maps, their section and retraction
+  paths, and the triangle in [the kernel guide](KERNEL.md#equivalences).
+  `idEquiv [A]` supplies all five fields. `ua [e]` builds a universe
+  path. `pathEquiv [p]` accepts an ordinary universe path or type line.
+* `Glue [B] {i = i0 => e}` uses an equivalence into B on the face.
+  Its introduction is `glue [B] {i = i0 => e : x} b`. Repeat the chart
+  without x in `unglue [B] {i = i0 => e} v`. All three allow `{}`.
+* `Trunc [P, h]` requires `h : isProp [P]`. The local identification
+  `squash [P, h] x y` computes the path supplied by h.
+
+See [the typed examples](../test/s11/univalence.tl), [grouping and
+comments](../test/s11/group.tl) and [canonical text](../test/s11/group.fmt).
 
 ## Finite descriptions
 
@@ -304,9 +342,13 @@ otherwise. File errors without a source position use line and column zero.
 | 1 | `TYPE_REFL`, `TYPE_FAMILY` | Missing path goal or invalid interval family |
 | 1 | `OBLIGATION_TYPE` | Marked test, contract or proof lacks a path result |
 | 1 | `PATH_BOUNDARY`, `PATH_FAMILY` | Wrong path endpoints or nonconstant family for reflexivity |
-| 1 | `KAN_TYPE` | Kan operation outside the universes |
+| 1 | `KAN_TYPE` | Kan, equivalence, Glue or local-proposition operation outside the universes |
 | 1 | `FACE_DIM`, `FACE_ENDPOINT` | Invalid dimension expression or endpoint in a face |
 | 1 | `COMP_BASE`, `COMP_OVERLAP` | Tube fails to match the base or another tube |
+| 1 | `TW_SIZE`, `TW_GOAL`, `TW_SWAP` | Wrong interval size, missing twisted goal or invalid swap |
+| 1 | `EQUIV_LEVEL`, `EQUIV_TYPE` | Different endpoint levels or missing equivalence data |
+| 1 | `GLUE_TARGET`, `GLUE_OVERLAP` | Chart targets the wrong base or charts disagree on an intersection |
+| 1 | `GLUE_BASE`, `GLUE_PART` | Wrong forward image or conflicting local elements |
 | 1 | `STATIC_NUMBER`, `FINITE_BOUND` | Numeral in a term or a bound outside the finite fragment |
 | 1 | `FINITE_TYPE`, `COCELL_TYPE` | Expected a finite quotient or missing test answer type |
 | 1 | `MONOID_TABLE`, `MONOID_LAW` | Invalid table or failure of unit or associativity |

@@ -78,14 +78,23 @@ struct Face {
 struct Wall {
   Face *face;
   Expr *tube;
+  Expr *part; /* Element following an equivalence in a glue introduction. */
   Wall *next; /* union */
 };
 
 typedef enum {
   NAME, REFL, GROUP, APPLY, ARROW, LAMBDA, PATH, QUOT,
   PI, PATHP, TRANSPORT, HCOMP, NUMBER, MAKE, MULTIPLY, CONTEXT, FOLD,
-  PACK, OBSERVE, UNFOLD, NUMERIC
+  PACK, OBSERVE, UNFOLD, NUMERIC, CUBICAL
 } ExprKind;
+
+/* Contextual forms are recognized only before a left bracket. */
+typedef enum {
+  TW_SORT, TW_LEFT, TW_RIGHT, TW_SWAP, TW_PATH, TW_PATHP, TW_PAIR,
+  EQ_TYPE, EQ_MAKE, EQ_ID, EQ_FORWARD, EQ_INVERSE, EQ_SECTION, EQ_RETRACT,
+  EQ_COHERENCE, EQ_LINE, EQ_UA, GL_TYPE, GL_INTRO, GL_ELIM,
+  IS_PROP, TRUNCATION, SQUASH
+} CubicalForm;
 
 /* Bracketed operators remain contextual, so e.g. Fx is still a legal label.
  * Sources, comparison results and tensor entries have ordinary term scopes. */
@@ -123,6 +132,11 @@ struct Expr {
       Clause *entries;
       Span literal, step;
     } numeric;
+    struct {
+      CubicalForm form;
+      Expr *first, *second, *args[5];
+      Wall *walls;
+    } cube;
   } as;
 };
 

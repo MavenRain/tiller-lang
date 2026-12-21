@@ -1,7 +1,8 @@
 # The Tiller kernel
 
 The kernel checks declarations in source order without postulates or
-general recursion. Pi, paths, dimensions and universes are judgments.
+general recursion. Pi, paths, dimensions, universes, equivalences,
+Glue and local truncation belong to the kernel.
 Cell and cocell quotients provide finite data. For example the
 [Boolean fixture](../test/s3/boolean.tl) defines its own two-field
 product. The original S1 fixture still leaves `Frame` undefined.
@@ -17,14 +18,14 @@ No reference can unfold the definition being checked or a later one.
 * `U(0)` is spelled `Type`. Positive levels use `Type1` through `Type255`.
   The judgment is `U(n) : U(n+1)`, with exact levels and no cumulativity.
   The successor of the largest source level can occur internally.
-* `I` is the sort of dimensions. It has no universe level. The checker
+* `I` and `Tw [2]` are dimension sorts without a universe level. The checker
   distinguishes well-formed types outside the universes from types in a
   universe, called fibrant types here. There is no rule `I : Type`.
 * Given `G |- A : U(m)` and `G, x : A |- B : U(n)`, the product
   `(x : A) -> B` has level `max(m,n)`. An arrow is a product with an
-  unused binder. A product over I with fibrant codomain has the level of
+  unused binder. A product over either interval with fibrant codomain has the level of
   that codomain. A product into a type outside the universes, or over
-  such a type other than I, is itself outside the universes.
+  such a type other than the two intervals, is itself outside the universes.
 * `fun (x : A) => t` checks against a product when the domains agree
   and t checks at its codomain under x. With no expected type, infer
   the product from the annotation and the inferred body type.
@@ -95,6 +96,110 @@ universes (including `Path I i0 i1`) remain outside the universes.
   even when p is neutral. Comparing paths at a generic dimension keeps
   distinct loops with the same endpoints distinct.
 
+## Twisted paths
+
+The primitive `Tw [2]` has two copies of the Dedekind interval. Both
+arrows point towards the common middle.
+
+| Point | Left leg | Right leg | Image under `swap` |
+| --- | --- | --- | --- |
+| L | `left [i0]` | | R |
+| M | `left [i1]` | `right [i1]` | M |
+| R | | `right [i0]` | L |
+
+For a family F over this span, `TwPathP [F] x y` prescribes x at L
+and y at R. `TwPath [A] x y` uses a constant family. A lambda over
+`Tw [2]` must satisfy both ends. Alternatively, `twist [m] p q` checks
+m at `F M`, p in the restriction of F to the left leg from x to m
+and q in the restriction to the right leg from y to m. Application
+computes along either leg. A neutral path still knows both endpoints.
+`swap [p]` precomposes with the swap of points, including in the
+dependent family. Two swaps cancel. There is no operation reversing I.
+
+To compare maps on the span the kernel compares their restrictions at
+a fresh dimension on each leg. When applying a pair to a rigid point
+blocks reduction, it tests that point on both generic legs. Testing
+only L, M and R would lose [a nonconstant interior](../test/s11/bad-leg.tl).
+See [the primitive laws](../test/s11/twisted.tl), [neutral
+applications](../test/s11/open-tw.tl) and [twisted Kan cases](../test/s11/tw-kan.tl).
+
+A dimension or type computed at an unknown point can itself be needed
+as an endpoint, face or function type. Try its value at the middle as
+a candidate. Use that candidate only when it agrees on both generic
+legs. Substitution retries this check before the enclosing elimination.
+This works [after a further argument](../test/s11/tw-spine.tl) and
+[under a type alias](../test/s11/tw-constant.tl), while preserving a
+[nonconstant interior](../test/s11/tw-interior.tl).
+
+## Equivalences
+
+Given `A, B : U(n)`, `Equiv [A, B] : U(n)` checks half-adjoint data
+at the same level. The following projections of `equiv [A, B] f g s r c`
+are checked in order. Each field may depend on earlier ones.
+
+| Projection | Required type |
+| --- | --- |
+| `forward` | `A -> B` |
+| `inverse` | `B -> A` |
+| `section` | `(x : A) -> Path A (g (f x)) x` |
+| `retract` | `(y : B) -> Path B (f (g y)) y` |
+| `coherence` | `(x : A) -> Path (Path B (f (g (f x))) (f x)) (r (f x)) (fun (i : I) => f (s x i))` |
+
+`idEquiv [A]` uses identity maps and constant paths. Conversion compares
+all five fields, including the actual triangle. An open projection
+retains its witness. See [a nonconstant section](../test/s11/fiber.tl)
+and [a false identification](../test/s11/bad-erase.tl). The
+[triangle box](../test/s11/coherence.tl) holds the first four fields
+fixed and varies only coherence. Even then, [two unrelated
+triangles](../test/s11/bad-coherence.tl) need not agree.
+
+## Glue and univalence
+
+For `B : U(n)` each wall of `Glue [B] {face => e, ...}` supplies
+`e : Equiv [A, B]` in the restricted context. A is determined locally.
+The result is in `U(n)`. Check the entire chart on every intersection.
+An impossible wall is checked in the ambient context and contributes
+no compatibility equations. An empty cover gives B. An unconditional
+chart gives its local A.
+
+In `glue [B] {face => e : x, ...} b` check b at B, then x at the
+corresponding A. Its forward image must convert to the restricted b.
+Check the x values themselves on intersections. Two elements can have
+the [same image and still disagree](../test/s11/bad-part.tl). On a
+total face the result is x. `unglue [B] {face => e, ...} v` gives
+the ambient value, computing the forward map on a total face and
+returning b on a glued introduction. A neutral elimination remembers
+the whole system for later substitutions. Eta checks the ambient
+value and every local restriction.
+
+For e from A to B, `ua [e] : Path U(n) A B` is the ordinary line
+`i ↦ Glue [B] {i = i0 => e, i = i1 => idEquiv [B]}`. Transport
+computes the forward map. In the reverse direction it computes the
+inverse. Even the identity instance has explicit charts in the
+interior, so equal ends alone cannot justify `refl` in this family.
+
+`pathEquiv [p]` takes an ordinary universe path or type line. Its maps
+are the two directional transports. The dependent fields come from
+transporting the identity in `Equiv [p i0, p i]`. A constant line
+computes to identity. Decoding `ua [e]` recovers e after comparing
+the entire generic fiber with the encoding. The other composite is
+connected to p by an actual square of Glue types. At j = 0 the chart
+uses the remaining segment `k ↦ p (join i k)`. At j = 1 the two end
+charts give the encoding. See [both inverse laws](../test/s11/univalence.tl)
+and [a transported layout and reader](../examples/layout.tl).
+
+## Local truncation
+
+`isProp [P]` expands to `(x : P) -> (y : P) -> Path P x y` for a
+fibrant P. `Trunc [P, h]` checks the declaration `h : isProp [P]`.
+Such a P is already truncated at every level from -1 upwards, so the
+judgment reduces to P without a new data representation or a level
+parameter. `squash [P, h] x y` computes `h x y`. Proof irrelevance
+is a supplied path, local to that proposition. Conversion still
+distinguishes arbitrary proofs, values and equivalence witnesses.
+See [the laws](../test/s11/local.tl) and [the rejected declaration
+for Bool](../test/s11/bad-trunc.tl).
+
 ## Kan computations
 
 Both operations require a type in a universe. A stuck operation stays
@@ -102,6 +207,12 @@ in the semantic value and computes again on substitution.
 
 `transport F a` takes `a : F i0` to `F i1`. A constant family returns a.
 For a product with fixed domain it transports pointwise in the codomain.
+For a moving domain, fill the argument from the target back to the
+source, then move the result along the codomain instantiated at this
+argument line. For a twisted F, transport up the left leg and back down
+the right. The internal direction chooses which box lid to fill. Initial
+segments use `meet` going forward and `join` going back. Remaining
+segments use the other connection. The surface lattice stays Dedekind.
 For paths in a fixed family with moving ends it composes with the two
 endpoint lines. For example, given `u v : I -> A` and
 `p : Path A (u i0) (v i0)`, the following sides convert.
@@ -123,9 +234,36 @@ well-typed tube in the ambient context. Check all walls before reducing.
 * At a product, compose pointwise at a fresh argument. At a path,
   compose pointwise in the specified family and add the two constant
   endpoint walls.
-* Other partial compositions and transports along opaque families
-  (including products with varying domain) can stay neutral. No rule
-  guesses a value from the endpoints. Local truncation remains future work.
+* Moving a path uses composition in its actual moving family. Move the
+  base and each tube along its remaining segment into the destination
+  fiber, then compose there. Twisted paths use one such box per leg,
+  prescribing only the outer end. Their two inner ends compute to the
+  same middle.
+* Fill equivalences in field order. Each later field uses the filled
+  lines of its predecessors. Retain a checked box or line on a delayed
+  higher projection. Substitution retries the head before the eliminator.
+  Conversion can compare identical projections directly, or compute a
+  field by filling its prefix. A neutral universe line that may still
+  become `ua` retains its higher fields until specialization. See the
+  [projection law](../test/s11/project.tl) and [all five fields under
+  substitution](../test/s11/derived.tl).
+* In a universe, compose by gluing the opposite transport of each
+  tube to the base. Remember the generating lines so restriction can
+  recognize a newly stationary system. Explicit charts have no such
+  rule. See [specialization](../test/s11/specialize.tl).
+* For homogeneous composition in Glue, fill on each chart first, then
+  compose the ambient box with the forward images of those fillers and
+  the unglued tubes. Glue the resulting partial elements to the lid.
+* During transport, keep the chart faces independent of the travel
+  dimension. If an opaque dimension application prevents deciding this,
+  keep the coercion neutral. For a new target face over b start at
+  `g b` with `r b` witnessing the forward image. On intersections move
+  to the prescribed x by `s x`. The triangle aligns `r (f x)` with the
+  image of this section. The remaining segment of the section shortens
+  that path to a constant at x. Composing the image witnesses backwards
+  corrects the ambient lid on the target faces. A total target only
+  needs the element. See [overlapping charts](../test/s11/kan.tl) and
+  [composition through two maps](../test/s11/compose.tl).
 
 ## Finite data
 
@@ -272,9 +410,11 @@ is totalized by a zero for noncomposable pairs and a global unit for
 the table. Only the zero and the five arrows occur in the quotient.
 The guest checks both unit laws and associativity. The independent
 [C oracle](../test/finite.c) derives the arrows from interval inclusion
-and checks every pair. This defined example leaves the kernel's
-Dedekind interval unchanged. Primitive swap, Glue and full univalence
-remain later work.
+and checks every pair. The [defined canonicity cases](../test/s11/category.tl)
+use that file as a prelude. They preceded the [primitive](#twisted-paths)
+and remain independent of it. These are executable checks of the
+design default in DECIDE-2. K1 remains open as a question about a
+general model and a metatheoretic canonicity proof.
 
 ## Numeric presentations
 
@@ -412,6 +552,14 @@ expression when operands change. A hit still enters conversion and
 spends fuel. Pending or failed comparisons never count as equality.
 The [negative case](../test/s7/distinct.tl) changes the right operand
 after a successful comparison with the same left operand.
+
+For conversion between a tensor literal and an opaque tensor at the
+same type, project the opaque tensor at every coordinate and compare
+the corresponding lanes. This gives eta for open tensor layouts,
+including rigid applications. Each comparison spends ordinary fuel.
+The [positive case](../test/s11/tensor-eta.tl) exercises first-axis-fastest
+multi-axis layout, and the [negative case](../test/s11/tensor-order.tl)
+rejects a mismatched repeated coordinate.
 
 ## Reverse-mode gradients
 
@@ -578,9 +726,15 @@ public verifier still checks the AIR identity and reconstructs the
 schedule. No new kernel rule, type, reduction or canonical byte is
 required. The proof row cap leaves ordinary checking and replay intact.
 
+S11 adds no gate kind. Coercions across equivalences run their checked
+maps. An observation that only changes order retains the original wires.
+Ordinary numeric work still produces rows. The [C oracle](../test/cubical.c)
+checks three Tw points and all 720 permutations of the six distinct
+entries in the layout example. See [the trust boundary](PROOF.md#trace-and-trust-boundary).
+
 ## Checked store reuse
 
-A declaration with a path result can carry a test, contract or proof
+A declaration with an ordinary or twisted path result can carry a test, contract or proof
 marker. Apply the same kernel judgment and inspect the evaluated result
 under all leading products, including through type aliases. A marked
 declaration with any other result fails at its annotation. A successful

@@ -101,6 +101,23 @@ integer [dequantization](GGUF.md#accepted-file-subset) of the exact
 weight and lane at the requested layout. The LogUp relation enforces
 the cell read. The bit decoder is part of public table preparation.
 
+The compiler also checks [twisted paths, equivalences, Glue and local
+propositions](KERNEL.md#twisted-paths). It evaluates the selected maps
+and their dimension substitutions. A chart, witness or path has no AIR
+opcode. Concrete operations reached by these reductions follow the
+ordinary trace rules. The claim covers the resulting relation with
+the compiler's public wiring. It relies on the compiler for the typing
+derivation and for selecting those wires.
+
+In [the layout example](RUN.md#changing-a-layout), the six literal
+copies are wires 1 through 6. The moved tensor observes wires
+`1,4,2,5,3,6`. The recovered tensor observes `1,2,3,4,5,6`. Wire 7
+subtracts wire 4 from wire 3. The [independent check](../test/cubical.c)
+compares the two strides, reuse of the pins and the subtraction.
+Both the [reference receipt](../test/s11/layout.tpf.verify.json) and
+the [recursive receipt](../test/s11/layout.tpw.verify.json) bind the
+ordered [run line](../examples/layout.run.json) including its LF.
+
 The trusted compiler handles parsing, type checking, finite enumeration,
 branch specialization, graph wiring, shape and index derivation, the
 gradient transformation and static identities on open terms. It checks
@@ -363,6 +380,7 @@ for the exact breakdown and additional public inputs.
 | --- | ---: | ---: | ---: | ---: |
 | [Model fixture](../test/s9/model.tl), product, score and vote | 12 | 512 | 406,644 | 189,876 |
 | [Edge arithmetic](../test/s9/edges.tl), operations | 8 | 512 | 406,644 | 189,876 |
+| [Layout](../examples/layout.tl), moved, recovered and score with tiny.gguf | 7 | 512 | 406,644 | 189,876 |
 | [Reading](../examples/read.tl), hidden, score, threshold and vote | 8,627 | 16,384 | 706,324 | 189,876 |
 | [Forward](../test/s6/forward.tl), all 58 labelled observations | 18,195 | 32,768 | 775,476 | 189,876 |
 | [Pairs](../test/s6/pairs.tl), all 64 pairs | 65,672 | 131,072 | 922,996 | 189,876 |

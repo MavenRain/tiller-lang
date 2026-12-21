@@ -280,6 +280,59 @@ Use the same protocol at both ends, adding `--whir` immediately after
 each proof verb for TPW1. The usual source, row and model limits apply
 to the exported program.
 
+## Cubical declarations
+
+S11 keeps application ID `0x544c5234`, schema 2 and the existing
+canonical byte rules. There is no database migration or blanket
+invalidating of trusted older verdicts. The new forms begin with
+an identifier followed by `[` in positions where that combination
+previously failed to parse. The same identifiers without brackets
+keep their old meaning. Old successful source keeps its tokens.
+
+The judgment extension matters even for older syntax. Tensor eta
+observes each coordinate of the existing finite presentation. Moving
+products and paths and boxes in a universe can now compute further.
+The identity of a checked declaration still hashes resolved source,
+never a normal form. Previously checked name/product signatures still
+have the same formation rules. General signatures go through evaluation.
+The stronger relink verdict remains confined to a name or a spine of
+nondependent applications with unchanged resolved interfaces. A plain
+alias of an equivalence can qualify. Constructors, projections, path
+applications, Glue systems and local proposition checks require ordinary
+checking. The store still assumes trusted producers. Use S11 to read
+S11 stores, including ones whose laws rely on stronger conversion.
+Keep a copy before updating with a newer compiler. Use a checked text
+export and re-import for an independent recheck.
+
+```text
+build/langc --db build/charts.db add test/s11/cycle.tl
+build/langc --db build/charts.db add test/s11/links.tl
+build/langc --db build/charts.db query callers local
+build/langc --db build/charts.db affected test/s11/change.tl
+build/langc --db build/charts.db update test/s11/change.tl
+build/langc --db build/charts.db rename cycle ua
+build/langc --db build/charts.db export build/charts
+build/langc check --json build/charts/tiller.tl
+```
+
+In a fresh store, `local` occurs only in the partial element of
+`payload`. Both `sourceEnd` and `copied` have three callers. The
+preview affects 14 declarations with 13 rechecks, one relink
+(`copied`), 14 cache hits, two tests and a proof. Removing the saved
+verdict for that alias forces 14 rechecks with the same resulting
+identities. An invalid rotation fails at the inverse law of `cycle`.
+The [store gate](../test/store.c) also interrupts a history insertion
+and compares all database bytes. Renaming changes one row. The
+rendered `ua [ua]` has an operator and a separately resolved name.
+Its exported graph checks, reimports and replays.
+
+The compatibility check on disposable earlier stores also exercised
+model changes in both directions. With only the changed expectation
+submitted, all 12 omitted bindings were rechecked, with 38 affected,
+37 rechecked, one relinked and 109 cache hits. The exported training
+program still checks 224 definitions, eight laws, five tests and
+43,058 rows. Its ordered `learnedA adapterB` observations agree with S8.
+
 ## What is hashed
 
 An immutable declaration is a byte string in the following format.
@@ -295,7 +348,8 @@ An immutable declaration is a byte string in the following format.
    builtins keep their spelling. Labels are part of finite structure.
 3. Replace every global use with `#` and the target's 64 lowercase hex
    digits. This includes types, named monoids, field annotations, clauses,
-   faces and tubes. A label with the same spelling is still a label.
+   faces, tubes, chart witnesses, local elements, all five equivalence
+   fields and proposition certificates. A label with the same spelling is still a label.
    Include the model pin at each weight occurrence as specified above.
 4. Join tokens with a single ASCII space, without a trailing space, LF or
    NUL. Hash exactly those bytes using SHA3-256. The output encoding is

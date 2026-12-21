@@ -8,7 +8,8 @@ SQLFLAGS = -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 \
            -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DISABLE_INTRINSIC -DSQLITE_WITHOUT_ZONEMALLOC
 SOURCES = $(wildcard src/*.c)
 HEADERS = $(wildcard src/*.h)
-KERNEL = src/check.c src/value.c src/face.c src/kan.c src/monoid.c src/finite.c src/data.c \
+KERNEL = src/check.c src/value.c src/face.c src/kan.c src/cubical.c src/equiv.c src/glue.c \
+         src/monoid.c src/finite.c src/data.c \
          src/fx.c src/numeric.c src/grad.c src/gguf.c src/circuit.c
 
 .PHONY: all check clean
@@ -78,6 +79,9 @@ $(BUILD)/face: test/face.c $(KERNEL) $(HEADERS) Makefile | $(BUILD)
 $(BUILD)/finite: test/finite.c src/lex.c src/parse.c $(KERNEL) $(HEADERS) Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -o $@ test/finite.c src/lex.c src/parse.c $(KERNEL)
 
+$(BUILD)/cubical: test/cubical.c src/lex.c src/parse.c $(KERNEL) $(HEADERS) Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -o $@ test/cubical.c src/lex.c src/parse.c $(KERNEL)
+
 $(BUILD)/fx: test/fx.c src/fx.c src/fx.h Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -o $@ test/fx.c src/fx.c
 
@@ -100,7 +104,7 @@ $(BUILD)/writer: test/writer.c test/writer.h test/coefficients.h Makefile | $(BU
 
 check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(BUILD)/face $(BUILD)/finite $(BUILD)/writer \
        $(BUILD)/fx $(BUILD)/gguf $(BUILD)/reference $(BUILD)/gradient $(BUILD)/artifact \
-       $(BUILD)/field $(BUILD)/constraints $(BUILD)/proof \
+       $(BUILD)/field $(BUILD)/constraints $(BUILD)/proof $(BUILD)/cubical \
        $(BUILD)/poseidon $(BUILD)/inner $(BUILD)/sumcheck $(BUILD)/whir
 	$(BUILD)/langc --version
 	$(BUILD)/sha3
@@ -109,6 +113,7 @@ check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(
 	$(BUILD)/ast
 	$(BUILD)/face
 	$(BUILD)/finite
+	$(BUILD)/cubical
 	$(BUILD)/fx
 	$(BUILD)/gguf
 	$(BUILD)/writer

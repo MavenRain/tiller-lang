@@ -49,6 +49,14 @@ argument](../src/recursive.c) covers the inner verifier's remaining
 work, namely authenticating each queried row and checking the DEEP
 values and every fold through the terminal polynomial.
 
+S11 keeps these protocol parameters and the full public binding.
+The [transported matrix](RUN.md#changing-a-layout) has seven active
+rows, padded to 512. Its [TPW1 receipt](../test/s11/layout.tpw.verify.json)
+has the same TIR1 entry, whole base, TWT1 commitment, source, stimulus,
+output and table as the [TPF1 receipt](../test/s11/layout.tpf.verify.json).
+The protocol-specific statement differs. Checking the equivalence and
+choosing the coordinate wires remain [public compiler work](PROOF.md#trace-and-trust-boundary).
+
 ## Inner protocol
 
 Use steps 1 through 5 of [commitments and low degree](PROOF.md#commitments-and-low-degree)

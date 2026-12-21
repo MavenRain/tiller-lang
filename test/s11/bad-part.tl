@@ -1,0 +1,2 @@
+def lineEval : (A : Type) -> Equiv [I -> A, A] := fun (A : Type) => equiv [I -> A, A] (fun (u : I -> A) => u i0) (fun (x : A) => fun (i : I) => x) (fun (u : I -> A) => fun (i : I) => fun (j : I) => u (meet i j)) (fun (x : A) => refl) (fun (u : I -> A) => refl)
+def bad : (A : Type) -> (i : I) -> (j : I) -> (I -> A) -> Glue [A] {i = i0 => lineEval A, j = i1 => lineEval A} := fun (A : Type) => fun (i : I) => fun (j : I) => fun (u : I -> A) => glue [A] {i = i0 => lineEval A : u, j = i1 => lineEval A : fun (k : I) => u i0} (u i0)

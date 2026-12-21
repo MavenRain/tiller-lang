@@ -1,0 +1,1 @@
+{"schema":"tiller-run-v1","ok":true,"trace":[{"name":"moved","bits":16,"scale":8,"shape":[2,3],"raw":[257,-1027,-385,1538,514,7]},{"name":"recovered","bits":16,"scale":8,"shape":[3,2],"raw":[257,-385,514,-1027,1538,7]},{"name":"score","bits":16,"scale":8,"shape":[],"raw":[1541]}],"diagnostics":[]}

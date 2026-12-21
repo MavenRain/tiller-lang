@@ -8,7 +8,10 @@ A total, univalent, cubical language for Representation Engineering on GGUF mode
 
 ## Status
 
-S10 adds [recursive WHIR](docs/WHIR.md) for closed observations. The
+S11 (`0.11.0-s11`) adds [twisted paths](docs/KERNEL.md#twisted-paths),
+[Glue and computational univalence](docs/KERNEL.md#glue-and-univalence)
+and [local truncation](docs/KERNEL.md#local-truncation).
+Use [recursive WHIR](docs/WHIR.md) for fixed-size proofs of closed observations. The
 [S9 FRI reference](docs/PROOF.md) remains the default. Both reconstruct
 the public schedule from the source and exact model and check AIR and
 LogUp over masked columns. These are experimental protocols. No formal
@@ -48,6 +51,26 @@ S1 fixtures still use undefined names.
 Use `--gguf MODEL` before `--db PATH` on add, affected or update. A model-backed store saves the exact bytes. Preview a new model with affected. Export includes the current `model.gguf`. The default database is `tiller.db`. Use fresh paths for experiments. Store commands return one `tiller-store-v1` line. Standalone checks never load the database. Build with TinyCC and `unzip` for the [vendored source](vendor/README.md).
 
 Exit codes are 0 for success, 1 for a refusal and 2 for a file, resource or usage fault. Typing starts after parsing the file. Only checked definitions contribute to `typed`, and only their proofs with a path result contribute to `laws_discharged`.
+
+## Trying a layout
+
+```text
+build/langc --prelude test/s3/tw2.tl check --json test/s11/category.tl
+build/langc check --json test/s11/twisted.tl
+build/langc check --json test/s11/univalence.tl
+build/langc check --json examples/layout.tl
+build/langc run examples/layout.tl moved recovered score
+```
+
+Keep the defined category and `test/finite.c` independent of the primitive.
+Use `TwPathP` for a family over `Tw [2]` and `PathP` for a family over I.
+Test both generic legs. An equivalence needs both maps, two homotopies
+and their triangle. Compare proof fields too. A local proposition
+requires a checked witness. See [syntax](docs/SYNTAX.md#cubical-forms).
+Exercise chart faces, witnesses and parts through the formatter, store,
+export and replay. The [compatibility decision](docs/STORE.md#cubical-declarations)
+applies to trusted compiler stores. Keep the proof compiler's
+[trust boundary](docs/PROOF.md#trace-and-trust-boundary) explicit.
 
 ## Trying a reading
 
