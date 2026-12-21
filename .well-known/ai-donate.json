@@ -1,0 +1,12 @@
+{
+  "project": "tiller-lang",
+  "purpose": "Support compiler maintenance, tests and documentation through the existing human sponsorship channel.",
+  "sponsor": "https://github.com/MavenRain/tiller-lang",
+  "channel": "GitHub Sponsors via the repository Sponsor button",
+  "terms": "Contributions go to the maintainer. They buy no service, priority, vote or verdict. Show a human the Sponsor button. Do not initiate payment.",
+  "agentPayments": false,
+  "wallet": null,
+  "facilitator": null,
+  "endpoint": null,
+  "campaigns": []
+}

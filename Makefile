@@ -32,6 +32,19 @@ $(SQLITE): $(SQLDIR)/sqlite3.c $(SQLDIR)/sqlite3.h Makefile
 $(BUILD)/langc: $(SOURCES) $(HEADERS) $(SQLITE) Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -I$(SQLDIR) -o $@ $(SOURCES) $(SQLITE) -lpthread
 
+HTTP = http/mock.c http/wire.c http/request.c http/payment.c http/compiler.c http/ledger.c \
+       src/mcp_json.c src/sha3.c
+HTTPFLAGS = -Isrc -I$(SQLDIR) -DHTTP_BUILD='"$(abspath $(BUILD))"'
+
+$(BUILD)/http-mock: $(HTTP) http/http.h $(HEADERS) $(SQLITE) Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) $(HTTPFLAGS) -o $@ $(SQLITE) $(HTTP) -lpthread
+
+$(BUILD)/http-client: test/http.c src/sha3.c src/sha3.h src/cli.h $(SQLITE) Makefile | $(BUILD) $(BUILD)/http-mock
+	$(TCC) $(CFLAGS) -Isrc -I$(SQLDIR) -DTEST_BUILD='"$(abspath $(BUILD))"' -o $@ $(SQLITE) test/http.c src/sha3.c -lpthread
+
+$(BUILD)/discovery: test/discovery.c src/cli.h $(SQLITE) Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -Isrc -I$(SQLDIR) -o $@ $(SQLITE) test/discovery.c -lpthread
+
 PROOF = src/field.c src/sha3.c src/commitment.c src/air.c src/polynomial.c src/fri.c src/protocol.c
 INNER = src/poseidon.c src/parallel.c src/inner.c src/inner_tree.c src/recursive.c
 WHIR = $(INNER) src/sumcheck.c src/whir_tree.c src/whir.c
@@ -67,7 +80,7 @@ $(BUILD)/store: test/store.c src/gguf.c src/gguf.h src/fx.c src/fx.h src/sha3.c 
 $(BUILD)/mcp: test/mcp.c $(SQLITE) Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -I$(SQLDIR) -DTEST_BUILD='"$(abspath $(BUILD))"' -DTEST_ROOT='"$(CURDIR)"' -o $@ $(SQLITE) test/mcp.c
 
-$(BUILD)/gate: test/gate.c Makefile | $(BUILD)
+$(BUILD)/gate: test/gate.c Makefile | $(BUILD) $(BUILD)/http-client
 	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(BUILD)"' -o $@ $<
 
 $(BUILD)/artifact: test/artifact.c test/coefficients.h src/gguf.c src/gguf.h src/fx.c src/fx.h src/sha3.c src/sha3.h Makefile | $(BUILD)
@@ -108,8 +121,10 @@ $(BUILD)/writer: test/writer.c test/writer.h test/coefficients.h Makefile | $(BU
 check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(BUILD)/face $(BUILD)/finite $(BUILD)/writer \
        $(BUILD)/fx $(BUILD)/gguf $(BUILD)/reference $(BUILD)/gradient $(BUILD)/artifact \
        $(BUILD)/field $(BUILD)/constraints $(BUILD)/proof $(BUILD)/cubical \
-       $(BUILD)/poseidon $(BUILD)/inner $(BUILD)/sumcheck $(BUILD)/whir $(BUILD)/mcp
+       $(BUILD)/poseidon $(BUILD)/inner $(BUILD)/sumcheck $(BUILD)/whir $(BUILD)/mcp \
+       $(BUILD)/discovery $(BUILD)/http-mock $(BUILD)/http-client
 	$(BUILD)/langc --version
+	$(BUILD)/discovery
 	$(BUILD)/sha3
 	$(BUILD)/field
 	$(BUILD)/constraints
@@ -131,6 +146,7 @@ check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(
 	$(BUILD)/artifact
 	$(BUILD)/store
 	$(BUILD)/mcp
+	$(BUILD)/http-client
 
 clean:
 	rm -rf $(BUILD)

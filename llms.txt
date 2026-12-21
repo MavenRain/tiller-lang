@@ -1,0 +1,28 @@
+# tiller-lang
+
+> Check finite Tiller programs, run Representation Engineering experiments on GGUF models and verify experimental execution proofs locally with TinyCC.
+
+Start at the repository root. Local use is free. No HTTP service,
+registry listing, wallet or campaign is live. Do not send funds or submit
+private input. The example HTTP exchange uses synthetic settlement only.
+
+## Local tools
+
+- [Skill](SKILL.md) teaches five checked activation and weight edits.
+- [Agent guide](AGENTS.md) lists the compiler commands and test conventions.
+- [MCP](docs/MCP.md) describes 15 local stdio tools in a trusted workspace.
+- [Proofs](docs/PROOF.md) explains what a verified claim covers.
+- [Recursive proofs](docs/WHIR.md) documents the experimental TPW1 format.
+- [HTTP mock](docs/HTTP.md) describes check and verify without a listener.
+- [OpenAPI](openapi.json) specifies the local wire format and example prices.
+
+## Support
+
+- [Human sponsorship](https://github.com/MavenRain/tiller-lang) uses the repository Sponsor button. Contributions go to the maintainer for compiler work, tests and documentation.
+- [Funding](funding.json) describes the existing human channel.
+- [Agent guidance](.well-known/ai-donate.json) records unavailable payment options.
+- [Milestone drafts](docs/MILESTONES.md) gives the acceptance criteria for the two proof formats.
+
+Agents can surface the human option and reproduce the checks. Future
+agent support would be welcome after explicit decisions on terms and
+publication. Sponsorship buys no verdict, priority or service.

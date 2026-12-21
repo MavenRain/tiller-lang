@@ -1,0 +1,33 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "other",
+    "role": "other",
+    "name": "tiller-lang",
+    "email": "",
+    "description": "Tiller is an open source project. Human sponsorship through the repository supports maintenance, test fixtures and documentation. No contact email is published here.",
+    "webpageUrl": { "url": "https://github.com/MavenRain/tiller-lang" }
+  },
+  "projects": [
+    {
+      "guid": "tiller-lang",
+      "name": "tiller-lang",
+      "description": "A finite cubical language for checked Representation Engineering experiments and experimental execution proofs on GGUF models.",
+      "webpageUrl": { "url": "https://github.com/MavenRain/tiller-lang" },
+      "repositoryUrl": { "url": "https://github.com/MavenRain/tiller-lang" },
+      "licenses": ["spdx:MIT", "spdx:Apache-2.0"],
+      "tags": ["programming-language", "formal-verification", "gguf"]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "github-sponsors",
+        "type": "payment-provider",
+        "description": "Use the repository's existing Sponsor button. Voluntary support goes to the maintainer through GitHub Sponsors. There is no wallet, paid endpoint or campaign."
+      }
+    ],
+    "plans": []
+  }
+}

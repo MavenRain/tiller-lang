@@ -137,8 +137,9 @@ static void record(int refused) {
 
 static void verify_totals(const char *group, unsigned ok, unsigned typed, unsigned laws,
                           unsigned tests, unsigned refused) {
-  printf("%s: %u files, %u successes, %u typed, %u laws, %u tests, %u refusal%s\n", group,
-         totals.ok + totals.refused, totals.ok, totals.typed, totals.laws, totals.tests,
+  printf("%s: %u files, %u success%s, %u typed, %u law%s, %u test%s, %u refusal%s\n", group,
+         totals.ok + totals.refused, totals.ok, totals.ok == 1 ? "" : "es", totals.typed,
+         totals.laws, totals.laws == 1 ? "" : "s", totals.tests, totals.tests == 1 ? "" : "s",
          totals.refused, totals.refused == 1 ? "" : "s");
   require(!fflush(stdout), "case totals");
   require(totals.ok == ok && totals.typed == typed && totals.laws == laws &&
@@ -891,6 +892,23 @@ static void repeated_names(int whir, const char *proof) {
   require(!remove(proof), "remove proof of repeated observations");
 }
 
+/* Use the proof while it is still owned by the CLI fixture. The client
+ * independently builds an HTTP request and checks the entire receipt. */
+static void http_proof(const char *subject, int whir, const char *path) {
+  int status;
+  pid_t child;
+  require(!fflush(stdout), "flush before HTTP client");
+  child = fork();
+  require(child >= 0, "fork HTTP client");
+  if (!child) {
+    execl(TEST_BUILD "/http-client", "http-client", subject, whir ? "TPW1" : "TPF1",
+          path, (char *)NULL);
+    _exit(127);
+  }
+  require(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status),
+          "HTTP proof fixture");
+}
+
 static void proof_cases(int whir) {
   char dir[] = TEST_BUILD "/proof-XXXXXX";
   char proof[sizeof(dir)+24], second[sizeof(proof)], claim[sizeof(proof)], image[sizeof(proof)];
@@ -985,6 +1003,7 @@ static void proof_cases(int whir) {
   proof_command(whir, fixture, 0, OUT, "");
   proof_command(whir, check_fixture, 0, OUT, "");
   same(OUT, whir ? "test/s10/model.verify.json" : "test/s9/model.verify.json");
+  http_proof("model", whir, second);
   proof_command(!whir, check_fixture, 1, OUT, "PROOF_INVALID");
   fixture_bindings(whir, second, claim, caption);
   require(!remove(second), "remove model proof");
@@ -1119,6 +1138,7 @@ static void layout_execution(void) {
     output(OUT, manifest);
     output(OUT, "\"circuit_rows\":7,\"domain_rows\":512");
     output(OUT, whir ? "\"bytes\":189876" : "\"bytes\":406644");
+    http_proof("layout", whir, proof);
     require(!remove(proof), "remove layout proof");
   }
   require(!remove(image) && !remove(claim) && !rmdir(dir), "remove layout outputs");
@@ -1159,6 +1179,18 @@ static void skill_cases(void) {
   command(g5, 0, OUT, "");
   same(OUT, "examples/skill/g5.run.json");
   puts("s12 examples: five ordered traces, canonical files and rounded ablation ok");
+}
+
+static void retry_cases(void) {
+  const char *trace[] = {"langc", "run", "examples/retry.tl",
+                         "initial", "duplicate", "changed", "total", NULL};
+  CASE("examples/retry", "examples/retry.tl", "");
+  prelude = "examples/retry.tl";
+  CASE("test/s13/duplicate", "test/s13/duplicate.tl", "PATH_BOUNDARY 12:125");
+  prelude = NULL;
+  verify_totals("s13", 1, 11, 1, 1, 1);
+  command(trace, 0, OUT, "");
+  same(OUT, "examples/retry.run.json");
 }
 
 int main(void) {
@@ -1235,6 +1267,7 @@ int main(void) {
   cubical_cases();
   layout_execution();
   skill_cases();
+  retry_cases();
   proof_limits();
   proof_cases(0);
   proof_cases(1);

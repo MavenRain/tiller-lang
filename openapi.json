@@ -1,0 +1,456 @@
+{
+  "openapi": "3.1.2",
+  "info": {
+    "title": "Tiller check and verify (offline draft)",
+    "version": "0.13.0-s13",
+    "description": "One HTTP/1.1 request on stdin and one response on stdout. No host, live price, wallet or payment network has been selected. Use only synthetic inputs. See docs/HTTP.md for byte limits and the exact trust boundary.",
+    "license": { "name": "MIT OR Apache-2.0", "identifier": "MIT OR Apache-2.0" }
+  },
+  "servers": [
+    { "url": "https://tiller.invalid", "description": "Reserved fixture authority only. No service is deployed." }
+  ],
+  "x-live": {
+    "enabled": false, "host": null, "network": null, "asset": null,
+    "payTo": null, "facilitator": null, "prices": null
+  },
+  "x-mock": {
+    "x402Version": 2, "network": "tiller:offline", "asset": "XXX", "decimals": 2,
+    "payTo": "UNCONFIGURED", "check": "1", "verify": "20",
+    "unit": "One newly completed successful compiler call. Synthetic units have no value."
+  },
+  "paths": {
+    "/v1/check": {
+      "post": {
+        "operationId": "check",
+        "summary": "Check the complete source including its laws",
+        "description": "Returns the complete check --json line. Does not issue a proof or mutate a store.",
+        "parameters": [{ "$ref": "#/components/parameters/CheckPayment" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Check" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Checked by the selected local compiler. One mock unit, including a cached receipt on an identical retry at no further cost.",
+            "headers": { "PAYMENT-RESPONSE": { "$ref": "#/components/headers/CheckSettlement" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Checked" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "402": { "$ref": "#/components/responses/CheckPaymentRequired" },
+          "404": { "$ref": "#/components/responses/Route" },
+          "405": { "$ref": "#/components/responses/Method" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/Limit" },
+          "415": { "$ref": "#/components/responses/Media" },
+          "422": { "$ref": "#/components/responses/Refused" },
+          "500": { "$ref": "#/components/responses/Fault" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/v1/verify": {
+      "post": {
+        "operationId": "verify",
+        "summary": "Verify one closed TPF1 or TPW1 execution against all eight expected pins",
+        "description": "Requires exact source and claim bytes, ordered names and a server-pinned model selection. The trusted compiler reconstructs the public relation. Proofs are experimental.",
+        "parameters": [{ "$ref": "#/components/parameters/VerifyPayment" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Verify" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Exact CLI verification line. Twenty mock units for the first success only.",
+            "headers": { "PAYMENT-RESPONSE": { "$ref": "#/components/headers/VerifySettlement" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Verified" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "402": { "$ref": "#/components/responses/VerifyPaymentRequired" },
+          "404": { "$ref": "#/components/responses/Route" },
+          "405": { "$ref": "#/components/responses/Method" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/Limit" },
+          "415": { "$ref": "#/components/responses/Media" },
+          "422": { "$ref": "#/components/responses/Refused" },
+          "500": { "$ref": "#/components/responses/Fault" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "CheckPayment": {
+        "name": "PAYMENT-SIGNATURE", "in": "header", "required": false,
+        "description": "Omit for a quote. Supply only the base64-encoded mock PaymentPayload. Never send a wallet signature or payer data.",
+        "schema": {
+          "type": "string", "contentEncoding": "base64", "contentMediaType": "application/json",
+          "contentSchema": { "$ref": "#/components/schemas/CheckPaymentPayload" }
+        }
+      },
+      "VerifyPayment": {
+        "name": "PAYMENT-SIGNATURE", "in": "header", "required": false,
+        "description": "Omit for a quote. Supply only the base64-encoded mock PaymentPayload. Never send a wallet signature or payer data.",
+        "schema": {
+          "type": "string", "contentEncoding": "base64", "contentMediaType": "application/json",
+          "contentSchema": { "$ref": "#/components/schemas/VerifyPaymentPayload" }
+        }
+      }
+    },
+    "headers": {
+      "CheckSettlement": {
+        "required": true, "description": "Base64 JSON mock settlement, repeated verbatim on replay.",
+        "schema": {
+          "type": "string", "contentEncoding": "base64", "contentMediaType": "application/json",
+          "contentSchema": { "$ref": "#/components/schemas/CheckSettled" }
+        }
+      },
+      "VerifySettlement": {
+        "required": true, "description": "Base64 JSON mock settlement, repeated verbatim on replay.",
+        "schema": {
+          "type": "string", "contentEncoding": "base64", "contentMediaType": "application/json",
+          "contentSchema": { "$ref": "#/components/schemas/VerifySettled" }
+        }
+      },
+      "FailedSettlement": {
+        "schema": {
+          "type": "string", "contentEncoding": "base64", "contentMediaType": "application/json",
+          "contentSchema": { "$ref": "#/components/schemas/FailedSettlement" }
+        }
+      }
+    },
+    "responses": {
+      "CheckPaymentRequired": {
+        "description": "No debit. Read the base64 JSON quote. A mock settlement refusal also includes the failure header.",
+        "headers": {
+          "PAYMENT-REQUIRED": {
+            "required": true,
+            "schema": {
+              "type": "string", "contentEncoding": "base64", "contentMediaType": "application/json",
+              "contentSchema": { "$ref": "#/components/schemas/CheckQuote" }
+            }
+          },
+          "PAYMENT-RESPONSE": { "$ref": "#/components/headers/FailedSettlement" }
+        },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "VerifyPaymentRequired": {
+        "description": "No debit. Read the base64 JSON quote. A mock settlement refusal also includes the failure header.",
+        "headers": {
+          "PAYMENT-REQUIRED": {
+            "required": true,
+            "schema": {
+              "type": "string", "contentEncoding": "base64", "contentMediaType": "application/json",
+              "contentSchema": { "$ref": "#/components/schemas/VerifyQuote" }
+            }
+          },
+          "PAYMENT-RESPONSE": { "$ref": "#/components/headers/FailedSettlement" }
+        },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "BadRequest": {
+        "description": "Malformed or interrupted message, invalid fields or missing payment identifier.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Route": {
+        "description": "Unknown target.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Method": {
+        "description": "POST required.",
+        "headers": { "Allow": { "schema": { "const": "POST" } } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Conflict": {
+        "description": "Stale quote or identifier, ticket or request binding conflict. No new debit.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Limit": {
+        "description": "The header, body, combined source, proof or claim exceeds its byte cap.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Media": {
+        "description": "Use application/json.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Refused": {
+        "description": "Compiler refusal or a mismatched public pin. No debit.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Failure" } } }
+      },
+      "Fault": {
+        "description": "Compiler or worker fault. No debit.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Failure" } } }
+      },
+      "Unavailable": {
+        "description": "Mock ledger unavailable, full or uncertain. Retry only with the original identifiers and bytes.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
+    },
+    "schemas": {
+      "Digest": { "type": "string", "pattern": "^[a-f0-9]{64}$", "maxLength": 64 },
+      "Identifier": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[A-Za-z0-9_-]+$" },
+      "Program": {
+        "type": "object", "required": ["model", "preludes", "source"],
+        "description": "UTF-8 text from .tl files. Combined limit 1048576 bytes including inserted LF separators. NUL is forbidden.",
+        "properties": {
+          "model": { "enum": ["none", "tiny", "llama", "llama-edit"] },
+          "preludes": { "type": "array", "maxItems": 2, "items": { "type": "string", "maxLength": 1048576, "not": { "pattern": "\\u0000" } } },
+          "source": { "type": "string", "maxLength": 1048576, "not": { "pattern": "\\u0000" } }
+        }
+      },
+      "Check": { "$ref": "#/components/schemas/Program", "unevaluatedProperties": false },
+      "Pins": {
+        "type": "object",
+        "required": ["program_root", "weights_commitment", "base_sha3_256", "source_sha3_256", "input_sha3_256", "output_sha3_256", "table_root", "statement"],
+        "properties": {
+          "program_root": { "$ref": "#/components/schemas/Digest" },
+          "weights_commitment": { "$ref": "#/components/schemas/Digest" },
+          "base_sha3_256": { "oneOf": [{ "$ref": "#/components/schemas/Digest" }, { "type": "null" }] },
+          "source_sha3_256": { "$ref": "#/components/schemas/Digest" },
+          "input_sha3_256": { "$ref": "#/components/schemas/Digest" },
+          "output_sha3_256": { "$ref": "#/components/schemas/Digest" },
+          "table_root": { "$ref": "#/components/schemas/Digest" },
+          "statement": { "$ref": "#/components/schemas/Digest" }
+        }
+      },
+      "Verify": {
+        "$ref": "#/components/schemas/Program",
+        "type": "object", "unevaluatedProperties": false,
+        "required": ["format", "names", "proof", "claim", "pins"],
+        "properties": {
+          "format": { "enum": ["TPF1", "TPW1"] },
+          "names": {
+            "type": "array", "minItems": 1, "maxItems": 64,
+            "description": "Order and repetitions are significant.",
+            "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+          },
+          "proof": {
+            "type": "string", "contentEncoding": "base64", "minLength": 4, "maxLength": 5592408,
+            "description": "Canonical padded standard base64. Decoded limit 4194304 bytes."
+          },
+          "claim": {
+            "type": "string", "maxLength": 4194304, "not": { "pattern": "\\u0000" },
+            "description": "Exact tiller-run-v1 line including the final LF, at most 4194304 bytes. The compiler rejects a missing LF."
+          },
+          "pins": { "$ref": "#/components/schemas/Pins", "unevaluatedProperties": false }
+        },
+        "if": { "properties": { "model": { "const": "none" } } },
+        "then": { "properties": { "pins": { "properties": { "base_sha3_256": { "type": "null" } } } } },
+        "else": { "properties": { "pins": { "properties": { "base_sha3_256": { "$ref": "#/components/schemas/Digest" } } } } }
+      },
+      "Count": { "type": "integer", "minimum": 0 },
+      "Counts": {
+        "type": "object", "additionalProperties": false,
+        "required": ["parsed", "typed", "laws_discharged", "tests_passed", "circuit_rows"],
+        "properties": {
+          "parsed": { "$ref": "#/components/schemas/Count" },
+          "typed": { "$ref": "#/components/schemas/Count" },
+          "laws_discharged": { "$ref": "#/components/schemas/Count" },
+          "tests_passed": { "$ref": "#/components/schemas/Count" },
+          "circuit_rows": { "$ref": "#/components/schemas/Count" }
+        }
+      },
+      "Checked": {
+        "type": "object", "additionalProperties": false,
+        "required": ["schema", "ok", "counts", "diagnostics"],
+        "properties": {
+          "schema": { "const": "tiller-check-v1" }, "ok": { "const": true },
+          "counts": { "$ref": "#/components/schemas/Counts" }, "diagnostics": { "const": [] }
+        }
+      },
+      "Verified": {
+        "$ref": "#/components/schemas/Pins",
+        "type": "object", "unevaluatedProperties": false,
+        "required": ["schema", "ok", "outputs", "circuit_rows", "domain_rows", "queries", "bytes", "diagnostics"],
+        "properties": {
+          "ok": { "const": true }, "outputs": { "type": "integer", "minimum": 1, "maximum": 64 },
+          "circuit_rows": { "type": "integer", "minimum": 1, "maximum": 262144 },
+          "domain_rows": { "type": "integer", "minimum": 512, "maximum": 262144 },
+          "queries": { "const": 96 }, "diagnostics": { "const": [] }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "schema": { "const": "tiller-verify-v1" },
+              "bytes": { "type": "integer", "minimum": 1, "maximum": 4194304 }
+            }
+          },
+          {
+            "required": ["format", "recursion_slots", "whir_queries"],
+            "properties": {
+              "schema": { "const": "tiller-verify-v2" }, "format": { "const": "TPW1" },
+              "recursion_slots": { "const": 2097152 }, "whir_queries": { "const": [96, 72, 58, 48, 42] },
+              "bytes": { "const": 189876 }
+            }
+          }
+        ]
+      },
+      "Error": {
+        "type": "object", "additionalProperties": false,
+        "required": ["schema", "ok", "code"],
+        "properties": { "schema": { "const": "tiller-http-v1" }, "ok": { "const": false }, "code": { "type": "string" } }
+      },
+      "Diagnostic": {
+        "type": "object", "additionalProperties": false,
+        "required": ["code", "def", "line", "col", "message", "hint"],
+        "properties": {
+          "code": { "type": "string" }, "def": { "type": ["string", "null"] },
+          "line": { "$ref": "#/components/schemas/Count" }, "col": { "$ref": "#/components/schemas/Count" },
+          "message": { "type": "string" }, "hint": { "type": "string" },
+          "observation": { "type": "integer", "minimum": 1, "maximum": 64 }
+        }
+      },
+      "Failure": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/Error" },
+          {
+            "type": "object", "additionalProperties": false,
+            "required": ["schema", "ok", "diagnostics"],
+            "properties": {
+              "schema": { "enum": ["tiller-check-v1", "tiller-verify-v1", "tiller-verify-v2"] },
+              "ok": { "const": false }, "counts": { "$ref": "#/components/schemas/Counts" },
+              "diagnostics": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/Diagnostic" } }
+            },
+            "if": { "properties": { "schema": { "const": "tiller-check-v1" } } },
+            "then": { "required": ["counts"] },
+            "else": { "not": { "required": ["counts"] } }
+          }
+        ]
+      },
+      "Resource": {
+        "type": "object", "additionalProperties": false,
+        "required": ["url", "description", "mimeType"],
+        "properties": {
+          "url": { "enum": ["https://tiller.invalid/v1/check", "https://tiller.invalid/v1/verify"] },
+          "description": { "const": "Offline Tiller fixture only. No funds move." },
+          "mimeType": { "const": "application/json" }
+        }
+      },
+      "Terms": {
+        "type": "object", "additionalProperties": false,
+        "required": ["scheme", "network", "asset", "amount", "payTo", "maxTimeoutSeconds", "extra"],
+        "properties": {
+          "scheme": { "const": "exact" }, "network": { "const": "tiller:offline" },
+          "asset": { "const": "XXX" }, "amount": { "enum": ["1", "20"] },
+          "payTo": { "const": "UNCONFIGURED" }, "maxTimeoutSeconds": { "const": 60 },
+          "extra": {
+            "type": "object", "additionalProperties": false,
+            "required": ["mock", "decimals", "requestSha3"],
+            "properties": {
+              "mock": { "const": true }, "decimals": { "const": 2 },
+              "requestSha3": { "$ref": "#/components/schemas/Digest" }
+            }
+          }
+        }
+      },
+      "IdentifierRule": {
+        "const": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "required": { "type": "boolean" },
+            "id": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[A-Za-z0-9_-]+$" }
+          },
+          "required": ["required"], "additionalProperties": false
+        }
+      },
+      "CheckResource": {
+        "$ref": "#/components/schemas/Resource",
+        "properties": { "url": { "const": "https://tiller.invalid/v1/check" } }
+      },
+      "CheckQuote": {
+        "$ref": "#/components/schemas/Quote",
+        "properties": { "resource": { "$ref": "#/components/schemas/CheckResource" } }
+      },
+      "CheckPaymentPayload": {
+        "$ref": "#/components/schemas/PaymentPayload",
+        "properties": { "resource": { "$ref": "#/components/schemas/CheckResource" } }
+      },
+      "CheckSettled": {
+        "$ref": "#/components/schemas/Settled",
+        "properties": { "amount": { "const": "1" } }
+      },
+      "VerifyResource": {
+        "$ref": "#/components/schemas/Resource",
+        "properties": { "url": { "const": "https://tiller.invalid/v1/verify" } }
+      },
+      "VerifyQuote": {
+        "$ref": "#/components/schemas/Quote",
+        "properties": { "resource": { "$ref": "#/components/schemas/VerifyResource" } }
+      },
+      "VerifyPaymentPayload": {
+        "$ref": "#/components/schemas/PaymentPayload",
+        "properties": { "resource": { "$ref": "#/components/schemas/VerifyResource" } }
+      },
+      "VerifySettled": {
+        "$ref": "#/components/schemas/Settled",
+        "properties": { "amount": { "const": "20" } }
+      },
+      "Quote": {
+        "type": "object", "additionalProperties": false,
+        "required": ["x402Version", "resource", "accepts", "extensions"],
+        "properties": {
+          "x402Version": { "const": 2 }, "resource": { "$ref": "#/components/schemas/Resource" },
+          "accepts": { "type": "array", "minItems": 1, "maxItems": 1, "items": { "$ref": "#/components/schemas/Terms" } },
+          "extensions": {
+            "type": "object", "additionalProperties": false, "required": ["payment-identifier"],
+            "properties": {
+              "payment-identifier": {
+                "type": "object", "additionalProperties": false, "required": ["schema", "info"],
+                "properties": {
+                  "schema": { "$ref": "#/components/schemas/IdentifierRule" },
+                  "info": { "const": { "required": true } }
+                }
+              }
+            }
+          }
+        },
+        "if": { "properties": { "resource": { "properties": { "url": { "const": "https://tiller.invalid/v1/check" } } } } },
+        "then": { "properties": { "accepts": { "items": { "properties": { "amount": { "const": "1" } } } } } },
+        "else": { "properties": { "accepts": { "items": { "properties": { "amount": { "const": "20" } } } } } }
+      },
+      "PaymentPayload": {
+        "description": "Echo resource, accepted terms and extension schema from the quote. The server requires distinct synthetic values for ticket and id. Reuse the original pair on retries.",
+        "type": "object", "additionalProperties": false,
+        "required": ["x402Version", "resource", "accepted", "payload", "extensions"],
+        "properties": {
+          "x402Version": { "const": 2 }, "resource": { "$ref": "#/components/schemas/Resource" },
+          "accepted": { "$ref": "#/components/schemas/Terms" },
+          "payload": {
+            "type": "object", "additionalProperties": false, "required": ["ticket"],
+            "properties": { "ticket": { "$ref": "#/components/schemas/Identifier" } }
+          },
+          "extensions": {
+            "type": "object", "additionalProperties": false, "required": ["payment-identifier"],
+            "properties": {
+              "payment-identifier": {
+                "type": "object", "additionalProperties": false, "required": ["schema", "info"],
+                "properties": {
+                  "schema": { "$ref": "#/components/schemas/IdentifierRule" },
+                  "info": {
+                    "type": "object", "additionalProperties": false, "required": ["required", "id"],
+                    "properties": { "required": { "const": true }, "id": { "$ref": "#/components/schemas/Identifier" } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "if": { "properties": { "resource": { "properties": { "url": { "const": "https://tiller.invalid/v1/check" } } } } },
+        "then": { "properties": { "accepted": { "properties": { "amount": { "const": "1" } } } } },
+        "else": { "properties": { "accepted": { "properties": { "amount": { "const": "20" } } } } }
+      },
+      "Settled": {
+        "type": "object", "additionalProperties": false,
+        "required": ["success", "transaction", "network", "amount"],
+        "properties": {
+          "success": { "const": true }, "transaction": { "type": "string", "pattern": "^mock:[0-9a-f]{64}$" },
+          "network": { "const": "tiller:offline" }, "amount": { "enum": ["1", "20"] }
+        }
+      },
+      "FailedSettlement": {
+        "const": { "success": false, "transaction": "", "network": "tiller:offline", "errorReason": "unexpected_settle_error" }
+      }
+    }
+  }
+}

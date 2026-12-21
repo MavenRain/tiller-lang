@@ -231,14 +231,16 @@ static void cubical_syntax(void) {
 static void skill_syntax(void) {
   static const struct {
     const char *path, *name, *carrier;
-    unsigned count;
+    unsigned count, packed;
   } cases[] = {
-    {"examples/skill/g1.tl", "separates", "Vec", 7},
-    {"examples/skill/g2.tl", "classifies", "Reading", 6},
-    {"examples/skill/g3.tl", "redirects", "Intervention", 9},
-    {"examples/skill/g4.tl", "rounded", "Ablation", 6},
-    {"examples/skill/g5.tl", "perpendicular", "Alignment", 5},
-    {"test/s12/exact-zero.tl", "exactZero", "F", 5}
+    {"examples/skill/g1.tl", "separates", "Vec", 7, 0},
+    {"examples/skill/g2.tl", "classifies", "Reading", 6, 1},
+    {"examples/skill/g3.tl", "redirects", "Intervention", 9, 1},
+    {"examples/skill/g4.tl", "rounded", "Ablation", 6, 1},
+    {"examples/skill/g5.tl", "perpendicular", "Alignment", 5, 1},
+    {"test/s12/exact-zero.tl", "exactZero", "F", 5, 0},
+    {"examples/retry.tl", "once", "Audit", 11, 1},
+    {"test/s13/duplicate.tl", "doubleCharge", "DebitCount", 1, 0}
   };
   size_t i;
   for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
@@ -247,14 +249,14 @@ static void skill_syntax(void) {
     load(&p, cases[i].path);
     check(!p.error.code && p.parsed == cases[i].count && p.first, cases[i].path);
     for (law = p.first; law->next; law = law->next)
-      check(law->role == ORDINARY, "unmarked grade definitions");
+      check(law->role == ORDINARY, "unmarked example definitions");
     check(law->role == TEST && spells(law->name, cases[i].name) &&
           law->type->kind == PATH && law->value->kind == REFL &&
           spells(law->type->as.path.type->at, cases[i].carrier), "outer typed path");
-    if (i >= 1 && i <= 4) {
+    if (cases[i].packed) {
       Expr *from = law->type->as.path.from, *to = law->type->as.path.to;
       check(from->kind == GROUP && from->as.group->kind == PACK &&
-            to->kind == GROUP && to->as.group->kind == PACK, "paired grade observations");
+            to->kind == GROUP && to->as.group->kind == PACK, "paired observations");
     }
     free_program(&p);
   }

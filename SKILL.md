@@ -115,5 +115,8 @@ inspect the new matrix. It leaves the base model's weights unchanged.
 - [Preview a store update](docs/STORE.md) with `affected`. To use
   the [local tools](docs/MCP.md), start `build/langc mcp` from a
   trusted project directory. Source execution is a CLI operation.
+- Try the [offline HTTP fixtures](docs/HTTP.md) for check and proof
+  verification. No payment is required. The [support guide](docs/DISCOVERY.md)
+  describes the existing human sponsorship option.
 - See [measured source counts](docs/TOKENS.md) and
   [repository conventions](AGENTS.md) before extending the examples.

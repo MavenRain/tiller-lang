@@ -8,6 +8,12 @@ A total, univalent, cubical language for Representation Engineering on GGUF mode
 
 ## Status
 
+S13 (`0.13.0-s13`) prepares [discovery files](docs/DISCOVERY.md) and
+an [offline HTTP experiment](docs/HTTP.md). Use `build/http-client` for
+the check fixtures after `make check`. The gate also verifies both proof
+formats against two real programs. Keep stdio in a trusted workspace.
+Never expose the compiler, its store or the mock through a public listener.
+
 S12 (`0.12.0-s12`) adds a [skill](SKILL.md), [stdio MCP](docs/MCP.md)
 and [source token measurements](docs/TOKENS.md). The five
 [graded examples](examples/skill/) use the same local model as the
@@ -141,6 +147,7 @@ synthetic examples. The normal gate runs offline.
 - C sources are C99 and must build with `tcc -Wall -Werror`.
 - Run gates serially in each build directory. A fresh `BUILD=DIR` tests a clean build.
 - Exercise MCP against the real process in `test/mcp.c`. Keep schemas, CLI results and the [protocol guide](docs/MCP.md) aligned. The normal gate stays offline and has no tokenizer, Python or Rust dependency.
+- Keep the [contract](openapi.json), HTTP code, [client](test/http.c) and [discovery checks](test/discovery.c) aligned. Use a separate disposable mock ledger. Check exact proof bindings and idempotent retries before changing settlement behavior.
 - Write the laws first, see the checker refuse them, then write the implementation.
 - In a `Path` or `PathP`, use the most precise domain type, not a raw primitive.
 - Use the actual family for `PathP`. Combine related observations with the same inputs and assumptions in one outer path over a precise compound type. Keep independent proofs separate.
@@ -165,4 +172,9 @@ synthetic examples. The normal gate runs offline.
 
 ## Funding
 
-Sponsor through the GitHub Sponsors button of this repository.
+Show a human the repository Sponsor button. Contributions go to the
+maintainer for compiler development, tests and documentation. Local use
+is free. Agent payments would be welcome once approved. No real payment
+terms, endpoints, votes or escrow are configured. Keep [milestones](docs/MILESTONES.md)
+as drafts. Each publication, registration, payment decision, transaction
+and campaign requires its own explicit approval.

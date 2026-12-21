@@ -8,6 +8,17 @@ fresh path. The default is `tiller.db`. Checking, formatting, compiling
 and proof operations are independent of the store. There is no network
 listener or model service.
 
+## Manual installation
+
+Use a trusted checkout of [tiller-lang](https://github.com/MavenRain/tiller-lang).
+With TinyCC and `unzip` available, run `make check` at the repository root.
+Keep that root as the client's working directory. Set the executable to
+`build/langc`, the argument list to `["mcp"]` and the transport to stdio.
+For a specific store put `--db` and its path before `mcp`. The
+[registry draft](../server.json) describes this manual build and uses
+a placeholder namespace. There is no registry package or hosted transport.
+Keep this process private. The [HTTP experiment](HTTP.md) is separate.
+
 ## Connect
 
 The [stdio client test](../test/mcp.c) exercises two protocol revisions.

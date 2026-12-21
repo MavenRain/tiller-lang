@@ -2,7 +2,11 @@
 
 tiller is a language in development for Representation Engineering on GGUF models. Its design calls for a total, univalent, cubical kernel, an augmented GGUF target and hash-based zero-knowledge proofs of execution.
 
-**S12 adds [five graded examples](SKILL.md) and a [local MCP server](docs/MCP.md).**
+**S13 adds an [offline HTTP experiment](docs/HTTP.md) for check and verify.**
+Try the x402 exchange locally with a synthetic ledger and the real compiler.
+No listener, account or funds are needed. See the [publication drafts](docs/DISCOVERY.md).
+
+S12 adds [five graded examples](SKILL.md) and a [local MCP server](docs/MCP.md).
 Compute a direction, read a probe, add an activation, ablate a direction
 and orthogonalise a matrix on the synthetic GGUF. See the
 [source token comparison](docs/TOKENS.md) with NumPy and Rust.
@@ -160,8 +164,17 @@ learned factors. See [training and error measurements](docs/RUN.md#training-a-pr
 | `docs/PLAN.md` | The slices and their gates |
 | [SKILL.md](SKILL.md) | Five worked examples with checks, observations, compilation and replay |
 | [docs/MCP.md](docs/MCP.md) | Local stdio tools, arguments, results and limits |
+| [docs/HTTP.md](docs/HTTP.md) | Offline HTTP fixtures, [OpenAPI](openapi.json), proof bindings and retry rules |
+| [docs/DISCOVERY.md](docs/DISCOVERY.md) | Discovery files, distribution and human sponsorship |
 | [docs/TOKENS.md](docs/TOKENS.md) | Measured task and prelude costs with one tokenizer |
 | [AGENTS.md](AGENTS.md) | Notes for coding agents |
+
+## Support
+
+Use the repository Sponsor button to support the maintainer's compiler
+work, testing and documentation. Local use is free. Agent payments are
+unavailable. The [two milestone drafts](docs/MILESTONES.md) have no
+campaign, voting or escrow attached.
 
 ## Licence
 
