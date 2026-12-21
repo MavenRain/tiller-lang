@@ -1,12 +1,11 @@
 /* tiller-lang CLI. Formatting needs only a successful parse. */
+#include "cli.h"
 #include "store.h"
 #include "artifact.h"
 #include "proof.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define LANGC_VERSION "0.11.0-s11"
 
 typedef struct {
   const char *model, *prelude[2];
@@ -217,6 +216,13 @@ static Verdict process(const char *file, Mode mode, Inputs in) {
 }
 
 int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "mcp")) return mcp_serve(NULL);
+  if (argc == 4 && !strcmp(argv[1], "--db") && !strcmp(argv[3], "mcp"))
+    return mcp_serve(argv[2]);
+  return tiller_cli(argc, argv);
+}
+
+int tiller_cli(int argc, char **argv) {
   Inputs in = {0};
   if (argc == 2 && strcmp(argv[1], "--version") == 0) {
     puts("tiller langc " LANGC_VERSION);
@@ -291,6 +297,7 @@ int main(int argc, char **argv) {
     if (status >= 0) return finish((Verdict)status);
   }
   fputs("usage: langc --version\n"
+        "       langc [--db PATH] mcp\n"
         "       langc [--gguf FILE] [--prelude FILE] [--prelude FILE] check [--json] FILE\n"
         "       langc [--gguf FILE] [--prelude FILE] [--prelude FILE] run FILE NAME [NAME ...]\n"
         "       langc [--gguf FILE] [--prelude LIB] [--prelude LIB] prove [--whir] FILE OUT NAME [NAME ...]\n"

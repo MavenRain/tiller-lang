@@ -64,6 +64,9 @@ $(BUILD)/sha3: test/sha3.c src/sha3.c src/sha3.h Makefile | $(BUILD)
 $(BUILD)/store: test/store.c src/gguf.c src/gguf.h src/fx.c src/fx.h src/sha3.c src/sha3.h $(SQLITE) Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -I$(SQLDIR) -DTEST_BUILD='"$(abspath $(BUILD))"' -DTEST_ROOT='"$(CURDIR)"' -o $@ test/store.c src/gguf.c src/fx.c src/sha3.c $(SQLITE)
 
+$(BUILD)/mcp: test/mcp.c $(SQLITE) Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -I$(SQLDIR) -DTEST_BUILD='"$(abspath $(BUILD))"' -DTEST_ROOT='"$(CURDIR)"' -o $@ $(SQLITE) test/mcp.c
+
 $(BUILD)/gate: test/gate.c Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(BUILD)"' -o $@ $<
 
@@ -105,7 +108,7 @@ $(BUILD)/writer: test/writer.c test/writer.h test/coefficients.h Makefile | $(BU
 check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(BUILD)/face $(BUILD)/finite $(BUILD)/writer \
        $(BUILD)/fx $(BUILD)/gguf $(BUILD)/reference $(BUILD)/gradient $(BUILD)/artifact \
        $(BUILD)/field $(BUILD)/constraints $(BUILD)/proof $(BUILD)/cubical \
-       $(BUILD)/poseidon $(BUILD)/inner $(BUILD)/sumcheck $(BUILD)/whir
+       $(BUILD)/poseidon $(BUILD)/inner $(BUILD)/sumcheck $(BUILD)/whir $(BUILD)/mcp
 	$(BUILD)/langc --version
 	$(BUILD)/sha3
 	$(BUILD)/field
@@ -127,6 +130,7 @@ check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(
 	$(BUILD)/whir
 	$(BUILD)/artifact
 	$(BUILD)/store
+	$(BUILD)/mcp
 
 clean:
 	rm -rf $(BUILD)

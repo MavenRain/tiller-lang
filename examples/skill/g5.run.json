@@ -1,0 +1,1 @@
+{"schema":"tiller-run-v1","ok":true,"trace":[{"name":"clean","bits":16,"scale":11,"shape":[4,4],"raw":[168,304,-280,216,-40,528,408,264,-120,-176,552,-296,-88,400,136,344]},{"name":"leakage","bits":16,"scale":11,"shape":[4],"raw":[0,0,0,0]}],"diagnostics":[]}

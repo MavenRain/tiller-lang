@@ -8,7 +8,11 @@ A total, univalent, cubical language for Representation Engineering on GGUF mode
 
 ## Status
 
-S11 (`0.11.0-s11`) adds [twisted paths](docs/KERNEL.md#twisted-paths),
+S12 (`0.12.0-s12`) adds a [skill](SKILL.md), [stdio MCP](docs/MCP.md)
+and [source token measurements](docs/TOKENS.md). The five
+[graded examples](examples/skill/) use the same local model as the
+reading and control examples. Start with g1. See also the S11
+[twisted paths](docs/KERNEL.md#twisted-paths),
 [Glue and computational univalence](docs/KERNEL.md#glue-and-univalence)
 and [local truncation](docs/KERNEL.md#local-truncation).
 Use [recursive WHIR](docs/WHIR.md) for fixed-size proofs of closed observations. The
@@ -32,25 +36,46 @@ S1 fixtures still use undefined names.
 | `build/langc --version` | Prints the version |
 | `build/langc fmt FILE` | Writes canonical syntax to stdout |
 | `build/langc fmt --check FILE` | Exits 1 with `FMT_DIFF` if valid source needs formatting |
-| `build/langc [--gguf MODEL] [--prelude LIB] check --json FILE` | One `tiller-check-v1` line with `ok`, `counts` and source diagnostics |
-| `build/langc [--gguf MODEL] [--prelude LIB] run FILE NAME [NAME ...]` | One `tiller-run-v1` line with up to 64 named observations in request order |
-| `build/langc [--gguf MODEL] [--prelude LIB] prove FILE OUT NAME [NAME ...]` | Write a fresh TPF1 proof and a `tiller-prove-v1` receipt |
-| `build/langc [--gguf MODEL] [--prelude LIB] verify [--claim RUN] FILE PROOF NAME [NAME ...]` | Check that proof and the exact run line, reporting `tiller-verify-v1` |
-| `build/langc [--gguf MODEL] [--prelude LIB] prove --whir FILE OUT NAME [NAME ...]` | Write a fresh 189,876-byte TPW1 proof and a `tiller-prove-v2` receipt |
-| `build/langc [--gguf MODEL] [--prelude LIB] verify --whir [--claim RUN] FILE PROOF NAME [NAME ...]` | Check the same public inputs and TPW1 proof, reporting `tiller-verify-v2` |
-| `build/langc --gguf BASE [--prelude LIB] compile [--bundle\|--control] FILE OUT NAME [NAME ...]` | Write a fresh [augmented GGUF](docs/GGUF.md#augmented-gguf) and report `tiller-compile-v1` |
-| `build/langc --gguf BASE [--prelude LIB] compile --lora WEIGHT FILE OUT A B` | Bind one target matrix and write a paired F32 adapter |
+| `build/langc [--gguf MODEL] [--prelude LIB] [--prelude LIB] check FILE` | Print `ok` on success and diagnostics on stderr for a refusal |
+| `build/langc [--gguf MODEL] [--prelude LIB] [--prelude LIB] check --json FILE` | One `tiller-check-v1` line with `ok`, `counts` and source diagnostics |
+| `build/langc [--gguf MODEL] [--prelude LIB] [--prelude LIB] run FILE NAME [NAME ...]` | One `tiller-run-v1` line with up to 64 named observations in request order |
+| `build/langc [--gguf MODEL] [--prelude LIB] [--prelude LIB] prove FILE OUT NAME [NAME ...]` | Write a fresh TPF1 proof and a `tiller-prove-v1` receipt |
+| `build/langc [--gguf MODEL] [--prelude LIB] [--prelude LIB] verify [--claim RUN] FILE PROOF NAME [NAME ...]` | Check that proof and the exact run line, reporting `tiller-verify-v1` |
+| `build/langc [--gguf MODEL] [--prelude LIB] [--prelude LIB] prove --whir FILE OUT NAME [NAME ...]` | Write a fresh 189,876-byte TPW1 proof and a `tiller-prove-v2` receipt |
+| `build/langc [--gguf MODEL] [--prelude LIB] [--prelude LIB] verify --whir [--claim RUN] FILE PROOF NAME [NAME ...]` | Check the same public inputs and TPW1 proof, reporting `tiller-verify-v2` |
+| `build/langc --gguf BASE [--prelude LIB] [--prelude LIB] compile [--bundle\|--control] FILE OUT NAME [NAME ...]` | Write a fresh [augmented GGUF](docs/GGUF.md#augmented-gguf) and report `tiller-compile-v1` |
+| `build/langc --gguf BASE [--prelude LIB] [--prelude LIB] compile --lora WEIGHT FILE OUT A B` | Bind one target matrix and write a paired F32 adapter |
 | `build/langc [--gguf BASE] run --artifact OUT` | Recheck the graph, verify its commitments and return a `tiller-run-v1` line |
-| `build/langc [--db PATH] add FILE` | Resolve against the store and insert checked definitions |
-| `build/langc [--db PATH] affected FILE` | Check an update read-only and inspect its closure, proposed hashes and counters |
-| `build/langc [--db PATH] update FILE` | Commit all changes together after affected obligations pass |
+| `build/langc [--gguf MODEL] [--db PATH] add FILE` | Resolve against the store and insert checked definitions |
+| `build/langc [--gguf MODEL] [--db PATH] affected FILE` | Check an update read-only and inspect its closure, proposed hashes and counters |
+| `build/langc [--gguf MODEL] [--db PATH] update FILE` | Commit all changes together after affected obligations pass |
 | `build/langc [--db PATH] query FORM ARG` | Look up names, hashes, references, callers, types, dependents, signatures or history |
 | `build/langc [--db PATH] rename OLD NEW` | Change one name row |
 | `build/langc [--db PATH] export DIR` | Write fresh `tiller.tl` and, for live weight bindings, `model.gguf` |
+| `build/langc [--db PATH] mcp` | Serve 15 [local MCP tools](docs/MCP.md) on stdio |
 
 Use `--gguf MODEL` before `--db PATH` on add, affected or update. A model-backed store saves the exact bytes. Preview a new model with affected. Export includes the current `model.gguf`. The default database is `tiller.db`. Use fresh paths for experiments. Store commands return one `tiller-store-v1` line. Standalone checks never load the database. Build with TinyCC and `unzip` for the [vendored source](vendor/README.md).
 
 Exit codes are 0 for success, 1 for a refusal and 2 for a file, resource or usage fault. Typing starts after parsing the file. Only checked definitions contribute to `typed`, and only their proofs with a path result contribute to `laws_discharged`.
+
+## Using the agent tools
+
+Run [the five grades](SKILL.md) after `make check`. For g1, supply
+`--gguf build/llama.gguf --prelude prelude/llama.tl`. For g2, add
+`--prelude examples/skill/g1.tl`. For g3 through g5 the second
+prelude is `prelude/control.tl`. Global options precede the verb.
+Use separate `.tl` files, the adjacent `.expected` checks and
+`.run.json` traces. Select names in the documented order.
+
+Run `build/langc mcp` at the root of a stable, trusted workspace.
+Use `server/discover` with 2026-07-28 request metadata or the
+2025-11-25 `initialize` handshake, then `tools/list` and `tools/call`.
+[Example messages and bounds](docs/MCP.md) cover both versions.
+Use `check_json` for fix hints, `fmt` for canonical text, the eight
+[query forms](docs/STORE.md#queries) for browsing and `affected`
+for read-only preview. Only `compile` and `prove` create files.
+Give `verify` the exact claim path including a final LF in the file.
+Use the CLI for execution and database changes.
 
 ## Trying a layout
 
@@ -114,6 +139,8 @@ synthetic examples. The normal gate runs offline.
 ## Rules for changes
 
 - C sources are C99 and must build with `tcc -Wall -Werror`.
+- Run gates serially in each build directory. A fresh `BUILD=DIR` tests a clean build.
+- Exercise MCP against the real process in `test/mcp.c`. Keep schemas, CLI results and the [protocol guide](docs/MCP.md) aligned. The normal gate stays offline and has no tokenizer, Python or Rust dependency.
 - Write the laws first, see the checker refuse them, then write the implementation.
 - In a `Path` or `PathP`, use the most precise domain type, not a raw primitive.
 - Use the actual family for `PathP`. Combine related observations with the same inputs and assumptions in one outer path over a precise compound type. Keep independent proofs separate.

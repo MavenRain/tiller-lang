@@ -1125,6 +1125,42 @@ static void layout_execution(void) {
   puts("s11 layout: source, overlay replay, TPF1 and TPW1 agree");
 }
 
+/* Each grade uses exactly the sources a reader will load from SKILL.md.
+ * The formatter sees just the file, while checking sees its prerequisites. */
+static void skill_cases(void) {
+  const char *g1[] = {"langc", READ_ARGS, "run", "examples/skill/g1.tl", "direction", NULL};
+  const char *g2[] = {"langc", READ_ARGS, "--prelude", "examples/skill/g1.tl",
+    "run", "examples/skill/g2.tl", "hidden", "score", "threshold", "vote", NULL};
+  const char *g3[] = {CONTROL_RUN, "examples/skill/g3.tl", "shifted", "original", "changed", NULL};
+  const char *g4[] = {CONTROL_RUN, "examples/skill/g4.tl", "residual", "remaining", NULL};
+  const char *g5[] = {CONTROL_RUN, "examples/skill/g5.tl", "clean", "leakage", NULL};
+
+  model = LLAMA;
+  prelude = LIB;
+  extension = NULL;
+  CASE("examples/skill/g1", "examples/skill/g1.tl", "");
+  extension = "examples/skill/g1.tl";
+  CASE("examples/skill/g2", "examples/skill/g2.tl", "");
+  extension = CONTROL;
+  CASE("examples/skill/g3", "examples/skill/g3.tl", "");
+  CASE("examples/skill/g4", "examples/skill/g4.tl", "");
+  CASE("examples/skill/g5", "examples/skill/g5.tl", "");
+  CASE("test/s12/exact-zero", "test/s12/exact-zero.tl", "PATH_BOUNDARY 210:47");
+  model = prelude = extension = NULL;
+  verify_totals("s12", 5, 883, 6, 6, 1);
+  command(g1, 0, OUT, "");
+  same(OUT, "examples/skill/g1.run.json");
+  command(g2, 0, OUT, "");
+  same(OUT, "examples/skill/g2.run.json");
+  command(g3, 0, OUT, "");
+  same(OUT, "examples/skill/g3.run.json");
+  command(g4, 0, OUT, "");
+  same(OUT, "examples/skill/g4.run.json");
+  command(g5, 0, OUT, "");
+  same(OUT, "examples/skill/g5.run.json");
+  puts("s12 examples: five ordered traces, canonical files and rounded ablation ok");
+}
+
 int main(void) {
   CASE("test/s1/laws", "test/s1/laws.tl", "NAME_UNKNOWN 2:16");
   CASE("test/s0/empty", "test/s0/empty.tl", "");
@@ -1198,6 +1234,7 @@ int main(void) {
   verify_totals("s10", 2, 150, 2, 2, 1);
   cubical_cases();
   layout_execution();
+  skill_cases();
   proof_limits();
   proof_cases(0);
   proof_cases(1);

@@ -2,7 +2,12 @@
 
 tiller is a language in development for Representation Engineering on GGUF models. Its design calls for a total, univalent, cubical kernel, an augmented GGUF target and hash-based zero-knowledge proofs of execution.
 
-**S11 transports a matrix and a program between equivalent layouts.**
+**S12 adds [five graded examples](SKILL.md) and a [local MCP server](docs/MCP.md).**
+Compute a direction, read a probe, add an activation, ablate a direction
+and orthogonalise a matrix on the synthetic GGUF. See the
+[source token comparison](docs/TOKENS.md) with NumPy and Rust.
+
+S11 transports a matrix and a program between equivalent layouts.
 Try [the example](examples/layout.tl) without a model. It checks a pair
 of inverse coordinate changes and transports the reader through the
 resulting universe path. See [Glue and univalence](docs/KERNEL.md#glue-and-univalence)
@@ -28,8 +33,9 @@ For finite data, start with a [Boolean product](test/s3/boolean.tl), a [bounded 
 |-----------------|-------------------------|
 | You want to check a small GGUF forward pass, train a probe or adapt a representation | You need a production model loader, large-scale training or a full tokenizer |
 | You need reproducible fixed point outputs that can be checked against an independent reference | You need private prompts, random sampling or bit-for-bit agreement with IEEE float results |
-| The program must never fail at run time: shapes, tensor names and bounds are checked at compile time | You need unbounded loops or general recursion |
-| Agents edit the code: definitions are keyed by hash, a rename is constant time, and `langc check --json` gives fix hints | You need a general-purpose scripting language (use errand-lang) |
+| You want the checker to validate shapes, tensor names and bounds before execution | You need unbounded loops, general recursion or a scripting language |
+| You want agents to inspect typed changes in a local store with `query` and `affected` | You need a shared database for untrusted clients |
+| You want local stdio tools for checks, formatting, store queries, compilation and experimental execution proofs | You need a hosted inference service, remote execution or an audited proof system |
 
 ## Build and check
 
@@ -68,6 +74,24 @@ Use a fresh database for the last two commands. The dry run checks
 the update without changing any rows.
 
 The transport file checks eight declarations and discharges six laws. The Boolean example checks thirteen declarations and discharges five laws. The original S1 files illustrate syntax. Checking them reports undefined `Frame` at 2:16 in `laws.tl` and undefined `Toggle` at 2:42 in `syntax.tl`.
+
+## Connect an agent
+
+Run `build/langc mcp` at the repository root, or
+`build/langc --db build/demo.db mcp` to query the example store.
+See [the protocol guide](docs/MCP.md) for initialization, discovery,
+cancellation and all 15 tools. Only `compile` and `prove` write files.
+Use the CLI for source runs, artifact replay and store changes.
+Start with [g1](examples/skill/g1.tl) to check the model setup.
+
+```text
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl check --json examples/skill/g1.tl
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl run examples/skill/g1.tl direction
+```
+
+Expect four signed numerators at scale 11, `[3169,1610,-1264,1246]`.
+The [skill](SKILL.md) lists the remaining observations and fresh file
+paths for all five grades.
 
 ## Try a change of layout
 
@@ -134,7 +158,10 @@ learned factors. See [training and error measurements](docs/RUN.md#training-a-pr
 | `docs/USER-ASK.md` | The requirements, verbatim |
 | `docs/DESIGN.md` | The design and the open decisions |
 | `docs/PLAN.md` | The slices and their gates |
-| `AGENTS.md` | Notes for coding agents |
+| [SKILL.md](SKILL.md) | Five worked examples with checks, observations, compilation and replay |
+| [docs/MCP.md](docs/MCP.md) | Local stdio tools, arguments, results and limits |
+| [docs/TOKENS.md](docs/TOKENS.md) | Measured task and prelude costs with one tokenizer |
+| [AGENTS.md](AGENTS.md) | Notes for coding agents |
 
 ## Licence
 
