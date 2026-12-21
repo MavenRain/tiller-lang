@@ -29,9 +29,12 @@ $(SQLITE): $(SQLDIR)/sqlite3.c $(SQLDIR)/sqlite3.h Makefile
 	$(TCC) $(CFLAGS) $(SQLFLAGS) -c -o $@ $<
 
 $(BUILD)/langc: $(SOURCES) $(HEADERS) $(SQLITE) Makefile | $(BUILD)
-	$(TCC) $(CFLAGS) -I$(SQLDIR) -o $@ $(SOURCES) $(SQLITE)
+	$(TCC) $(CFLAGS) -I$(SQLDIR) -o $@ $(SOURCES) $(SQLITE) -lpthread
 
 PROOF = src/field.c src/sha3.c src/commitment.c src/air.c src/polynomial.c src/fri.c src/protocol.c
+INNER = src/poseidon.c src/parallel.c src/inner.c src/inner_tree.c src/recursive.c
+WHIR = $(INNER) src/sumcheck.c src/whir_tree.c src/whir.c
+FIXTURE = test/proof_fixture.h src/lex.c src/parse.c src/run.c $(KERNEL) $(PROOF) $(HEADERS) Makefile
 
 $(BUILD)/field: test/field.c src/field.c src/field.h Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -o $@ test/field.c src/field.c
@@ -39,8 +42,20 @@ $(BUILD)/field: test/field.c src/field.c src/field.h Makefile | $(BUILD)
 $(BUILD)/constraints: test/constraints.c src/circuit.c src/gguf.c src/fx.c $(HEADERS) Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -o $@ test/constraints.c src/circuit.c src/gguf.c src/fx.c -lm
 
-$(BUILD)/proof: test/proof.c src/lex.c src/parse.c src/run.c $(KERNEL) $(PROOF) $(HEADERS) Makefile | $(BUILD)
+$(BUILD)/proof: test/proof.c test/proof_statement.h $(FIXTURE) | $(BUILD)
 	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(BUILD)"' -o $@ test/proof.c src/lex.c src/parse.c src/run.c $(KERNEL) $(PROOF)
+
+$(BUILD)/poseidon: test/poseidon.c src/poseidon.c src/poseidon.h src/field.c src/field.h Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -o $@ test/poseidon.c src/field.c src/poseidon.c
+
+$(BUILD)/inner: test/inner.c $(FIXTURE) $(INNER) | $(BUILD)
+	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(BUILD)"' -o $@ test/inner.c src/lex.c src/parse.c src/run.c $(KERNEL) $(PROOF) $(INNER) -lpthread
+
+$(BUILD)/sumcheck: test/sumcheck.c $(HEADERS) src/field.c src/sha3.c src/commitment.c src/sumcheck.c src/whir_tree.c src/parallel.c Makefile | $(BUILD)
+	$(TCC) $(CFLAGS) -o $@ test/sumcheck.c src/field.c src/sha3.c src/commitment.c src/sumcheck.c src/whir_tree.c src/parallel.c -lpthread
+
+$(BUILD)/whir: test/whir.c test/proof_statement.h $(FIXTURE) $(WHIR) | $(BUILD)
+	$(TCC) $(CFLAGS) -DTEST_BUILD='"$(BUILD)"' -o $@ test/whir.c src/lex.c src/parse.c src/run.c $(KERNEL) $(PROOF) $(WHIR) -lpthread
 
 $(BUILD)/sha3: test/sha3.c src/sha3.c src/sha3.h Makefile | $(BUILD)
 	$(TCC) $(CFLAGS) -o $@ test/sha3.c src/sha3.c
@@ -85,7 +100,8 @@ $(BUILD)/writer: test/writer.c test/writer.h test/coefficients.h Makefile | $(BU
 
 check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(BUILD)/face $(BUILD)/finite $(BUILD)/writer \
        $(BUILD)/fx $(BUILD)/gguf $(BUILD)/reference $(BUILD)/gradient $(BUILD)/artifact \
-       $(BUILD)/field $(BUILD)/constraints $(BUILD)/proof
+       $(BUILD)/field $(BUILD)/constraints $(BUILD)/proof \
+       $(BUILD)/poseidon $(BUILD)/inner $(BUILD)/sumcheck $(BUILD)/whir
 	$(BUILD)/langc --version
 	$(BUILD)/sha3
 	$(BUILD)/field
@@ -100,6 +116,10 @@ check: $(BUILD)/langc $(BUILD)/sha3 $(BUILD)/store $(BUILD)/gate $(BUILD)/ast $(
 	$(BUILD)/gradient
 	$(BUILD)/gate
 	$(BUILD)/proof
+	$(BUILD)/poseidon
+	$(BUILD)/inner
+	$(BUILD)/sumcheck
+	$(BUILD)/whir
 	$(BUILD)/artifact
 	$(BUILD)/store
 

@@ -8,9 +8,11 @@ A total, univalent, cubical language for Representation Engineering on GGUF mode
 
 ## Status
 
-S9 adds [execution proofs](docs/PROOF.md) for closed observations. The
-reference verifier reconstructs the public schedule from the source and
-exact model. The verifier checks AIR, LogUp and FRI over masked columns.
+S10 adds [recursive WHIR](docs/WHIR.md) for closed observations. The
+[S9 FRI reference](docs/PROOF.md) remains the default. Both reconstruct
+the public schedule from the source and exact model and check AIR and
+LogUp over masked columns. These are experimental protocols. No formal
+security or privacy theorem is claimed.
 The training example uses [reverse-mode differentiation](docs/KERNEL.md#reverse-mode-gradients),
 a [logistic probe and LoRRA](prelude/train.tl) and [adapter output](docs/GGUF.md#lora-adapters).
 Try [reading](examples/read.tl), [steering](examples/control.tl) and
@@ -31,6 +33,8 @@ S1 fixtures still use undefined names.
 | `build/langc [--gguf MODEL] [--prelude LIB] run FILE NAME [NAME ...]` | One `tiller-run-v1` line with up to 64 named observations in request order |
 | `build/langc [--gguf MODEL] [--prelude LIB] prove FILE OUT NAME [NAME ...]` | Write a fresh TPF1 proof and a `tiller-prove-v1` receipt |
 | `build/langc [--gguf MODEL] [--prelude LIB] verify [--claim RUN] FILE PROOF NAME [NAME ...]` | Check that proof and the exact run line, reporting `tiller-verify-v1` |
+| `build/langc [--gguf MODEL] [--prelude LIB] prove --whir FILE OUT NAME [NAME ...]` | Write a fresh 189,876-byte TPW1 proof and a `tiller-prove-v2` receipt |
+| `build/langc [--gguf MODEL] [--prelude LIB] verify --whir [--claim RUN] FILE PROOF NAME [NAME ...]` | Check the same public inputs and TPW1 proof, reporting `tiller-verify-v2` |
 | `build/langc --gguf BASE [--prelude LIB] compile [--bundle\|--control] FILE OUT NAME [NAME ...]` | Write a fresh [augmented GGUF](docs/GGUF.md#augmented-gguf) and report `tiller-compile-v1` |
 | `build/langc --gguf BASE [--prelude LIB] compile --lora WEIGHT FILE OUT A B` | Bind one target matrix and write a paired F32 adapter |
 | `build/langc [--gguf BASE] run --artifact OUT` | Recheck the graph, verify its commitments and return a `tiller-run-v1` line |
@@ -52,6 +56,8 @@ build/langc --gguf build/llama.gguf --prelude prelude/llama.tl check --json exam
 build/langc --gguf build/llama.gguf --prelude prelude/llama.tl run examples/read.tl hidden score threshold vote
 build/langc --gguf build/llama.gguf --prelude prelude/llama.tl prove examples/read.tl build/read.tpf hidden score threshold vote
 build/langc --gguf build/llama.gguf --prelude prelude/llama.tl verify examples/read.tl build/read.tpf hidden score threshold vote
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl prove --whir examples/read.tl build/read.tpw hidden score threshold vote
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl verify --whir examples/read.tl build/read.tpw hidden score threshold vote
 ```
 
 `build/tiny.gguf` is the S5 decoder fixture. Use `build/llama.gguf` for S6.
@@ -105,6 +111,7 @@ synthetic examples. The normal gate runs offline.
 - Verify ordinary and embedding adapter dimensions, inner rank, F32 alpha, target identity and the applied update after reopening each file. Preserve the S7 artifact tests and the interrupted-write retry.
 - Record concrete reductions during checking. Keep unpadded `circuit_rows` independent of the requested names. Check the [AIR rules](test/constraints.c), [field arithmetic](test/field.c) and [proof mutations](test/proof.c) in the offline gate.
 - Use fresh secret OS randomness for every real proof. Keep fixed coins confined to tests. Preserve the [statement and transcript](docs/PROOF.md), including exact claim bytes, and version any incompatible change. Report parameters and measured sizes with their limitations.
+- Keep both protocols in the offline gate. Exercise [Poseidon2](test/poseidon.c), [inner relations](test/inner.c), [sumcheck](test/sumcheck.c) and [TPW1](test/whir.c). Check proofs after erasing intermediate operands and results. Preserve both full byte coverage and separate algebraic tests with authenticated paths fixed. Count the complete wire file and document all public preprocessing.
 
 ## Funding
 

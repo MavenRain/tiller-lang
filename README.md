@@ -2,7 +2,7 @@
 
 tiller is a language in development for Representation Engineering on GGUF models. Its design calls for a total, univalent, cubical kernel, an augmented GGUF target and hash-based zero-knowledge proofs of execution.
 
-**S9 proves fixed point executions on a tiny llama.**
+**S10 compresses proofs of fixed-point executions to 189,876 bytes.**
 Start with the [reading example](examples/read.tl) for the forward pass,
 mean difference, PCA and linear probes. Then [change the activation](examples/control.tl),
 [decode up to two pieces](docs/RUN.md#greedy-generation) or
@@ -10,8 +10,9 @@ mean difference, PCA and linear probes. Then [change the activation](examples/co
 Use [reverse-mode gradients](docs/KERNEL.md#reverse-mode-gradients) to
 [train on four labelled inputs](examples/train.tl) and
 [write a LoRA adapter](docs/GGUF.md#lora-adapters).
-[Prove and verify](docs/PROOF.md) the resulting observations with AIR,
-LogUp and FRI. The reference verifier needs the source and model. This
+[Prove and verify](docs/PROOF.md) the resulting observations with the
+original FRI reference or [recursive WHIR](docs/WHIR.md). Both verifiers
+need the source and any model used in the claim. This
 experimental system still needs a formal analysis and independent audit.
 
 For finite data, start with a [Boolean product](test/s3/boolean.tl), a [bounded history](test/s3/suffix.tl), a [table](test/s3/table.tl) or the [defined twisted interval](test/s3/tw2.tl). See the [kernel guide](docs/KERNEL.md) for the rules and the [plan](docs/PLAN.md) for model and proof tooling.
@@ -31,7 +32,7 @@ For finite data, start with a [Boolean product](test/s3/boolean.tl), a [bounded 
 make check
 ```
 
-This builds `build/langc` and the tests with TinyCC. `unzip` extracts the [vendored SQLite source](vendor/README.md) during the build. The command-line gate uses POSIX processes.
+This builds `build/langc` and the tests with TinyCC. `unzip` extracts the [vendored SQLite source](vendor/README.md) during the build. The command-line gate uses POSIX processes and the prover uses POSIX threads. Allow time for the offline proof and mutation tests.
 
 ```
 build/langc --version
@@ -45,6 +46,8 @@ build/langc --gguf build/llama.gguf --prelude prelude/llama.tl check --json exam
 build/langc --gguf build/llama.gguf --prelude prelude/llama.tl run examples/read.tl prompt hidden prediction score vote
 build/langc --gguf build/tiny.gguf prove test/s9/model.tl build/model.tpf product score vote
 build/langc --gguf build/tiny.gguf verify test/s9/model.tl build/model.tpf product score vote
+build/langc --gguf build/tiny.gguf prove --whir test/s9/model.tl build/model.tpw product score vote
+build/langc --gguf build/tiny.gguf verify --whir --claim test/s9/model.run.json test/s9/model.tl build/model.tpw product score vote
 build/langc --db build/demo.db add test/s4/ledger.tl
 build/langc --db build/demo.db affected test/s4/same.tl
 ```
@@ -54,7 +57,8 @@ Use `tiny.gguf` for [decoder tests](docs/GGUF.md) and `llama.gguf` for
 tests. In the reading example, `hidden` has four lanes, `prediction` has
 eight and `vote` is positive. Proving requires a fresh path and OS entropy.
 The [12-row fixture](docs/PROOF.md#measurements-and-checks) produces
-406,644 bytes. Verify it with the same model, file and ordered names.
+406,644 bytes in the default TPF1 format and 189,876 bytes in TPW1.
+Verify it with the same format, model, file and ordered names.
 Use a fresh database for the last two commands. The dry run checks
 the update without changing any rows.
 
@@ -101,6 +105,7 @@ learned factors. See [training and error measurements](docs/RUN.md#training-a-pr
 | `prelude/train.tl` | Logistic probe, representation targets and bounded LoRRA steps |
 | `docs/RUN.md` | Traces, reading methods, steering, greedy generation and error measurements |
 | `docs/PROOF.md` | Execution proofs, statement bindings, parameters, measured sizes and limitations |
+| `docs/WHIR.md` | TPW1 recursive verification, commitments and complete wire format |
 | `test/` | Tiller fixtures, expected outputs and C test drivers |
 | `docs/SYNTAX.md` | Grammar, formatting rules and diagnostics |
 | `docs/GGUF.md` | Binding, encodings, overlays, bundles, control vectors and LoRA adapters |

@@ -23,7 +23,7 @@ static int trace_commitment(Commitment *trees, unsigned index, const Matrix *inp
          publish(trees,index,coins,state,out);
 }
 
-static int claims_at(Commitment *trees, unsigned n, Batch *b, Hash *state, Proof *out) {
+int claims_at(Commitment *trees, unsigned n, Batch *b, Hash *state, Proof *out) {
   unsigned i;
   Evaluations e;
   Matrix accumulator = trees[1].matrix;
@@ -98,18 +98,13 @@ end:
   return status;
 }
 
-ProofStatus verify_start(const Circuit *c, Reader *in, Hash *state, Verifier *v) {
-  Hash expected;
-  char magic[4];
+ProofStatus read_claims(const Circuit *c, Reader *in, Hash *state, Verifier *v) {
   const unsigned char *begin;
   Evaluations e;
   Air air;
   Matrix fixed = {0};
   unsigned i;
   int ok;
-  if (!read_bytes(in,magic,4) || memcmp(magic,"TPF1",4) ||
-      !read_bytes(in,expected.b,HASH_SIZE) || memcmp(state->b,expected.b,HASH_SIZE))
-    return PROOF_INVALID;
   v->n = domain_size(c);
   for (i = 0; i < 3; i++) {
     if (!read_bytes(in,v->roots[i].b,HASH_SIZE)) return PROOF_INVALID;
@@ -129,6 +124,18 @@ ProofStatus verify_start(const Circuit *c, Reader *in, Hash *state, Verifier *v)
   if (!ok) return PROOF_INVALID;
   bind_hash(state,4,begin,(size_t)(in->s-begin));
   batch_weights(&v->batch,state,&e);
+  return PROOF_OK;
+}
+
+ProofStatus verify_start(const Circuit *c, Reader *in, Hash *state, Verifier *v) {
+  Hash expected;
+  char magic[4];
+  ProofStatus status;
+  if (!read_bytes(in,magic,4) || memcmp(magic,"TPF1",4) ||
+      !read_bytes(in,expected.b,HASH_SIZE) || memcmp(state->b,expected.b,HASH_SIZE))
+    return PROOF_INVALID;
+  status = read_claims(c,in,state,v);
+  if (status != PROOF_OK) return status;
   return fri_receive(in,v,state) ? PROOF_OK : PROOF_INVALID;
 }
 
@@ -138,7 +145,7 @@ ProofStatus verify_execution(const Circuit *c, Hash statement, const unsigned ch
   Verifier v = {0};
   Reader in = {buf,len};
   ProofStatus status;
-  if (len > PROOF_CAP || !ready(c)) return PROOF_INVALID;
+  if (!ready(c) || !buf || len > PROOF_CAP) return PROOF_INVALID;
   status = verify_start(c,&in,&state,&v);
   if (status != PROOF_OK) return status;
   return fri_verify(&in,&v,&state) ? PROOF_OK : PROOF_INVALID;

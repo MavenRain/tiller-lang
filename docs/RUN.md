@@ -67,9 +67,17 @@ build/langc --gguf build/llama.gguf --prelude prelude/llama.tl prove examples/re
 build/langc --gguf build/llama.gguf --prelude prelude/llama.tl verify examples/read.tl build/read.tpf hidden score threshold vote
 ```
 
-The reading has 8,627 rows before padding. The file is 706,324 bytes.
+The reading has 8,627 rows before padding. Its default TPF1 file is
+706,324 bytes. Select [recursive WHIR](WHIR.md) explicitly to produce
+and verify a 189,876-byte TPW1 file for the same observations.
+
+```text
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl prove --whir examples/read.tl build/read.tpw hidden score threshold vote
+build/langc --gguf build/llama.gguf --prelude prelude/llama.tl verify --whir examples/read.tl build/read.tpw hidden score threshold vote
+```
+
 To compare with a saved run, put `--claim PATH` immediately after
-`verify`. Repeating a proof changes its bytes because the prover uses
+`verify` or `verify --whir`. Repeating a proof changes its bytes because the prover uses
 fresh secret coins. Compare the statement, output digest and verification
 result. See [the protocol and size table](PROOF.md) for the measured
 cost, the trusted compiler and the limits on privacy and soundness.

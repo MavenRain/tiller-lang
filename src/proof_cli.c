@@ -1,7 +1,7 @@
 /* Closed source proofs. The schedule and the statement are derived by
  * the verifier, never imported from the proof or a cached store verdict. */
 #define _POSIX_C_SOURCE 200809L
-#include "proof.h"
+#include "whir.h"
 #include "artifact.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 typedef struct {
+  ProofFormat format;
   EntryIdentity entry;
   char source[DIGEST_SIZE], input[DIGEST_SIZE];
   Hash output, tables, statement;
@@ -73,7 +74,7 @@ static void statement(const Kernel *k, Public *s, int count) {
   sha3_256(p->source,p->length,s->source);
   sha3_256(p->source+p->input_start,p->length-p->input_start,s->input);
   s->tables = schedule(k->circuit);
-  sha3_absorb(&h,"Tiller/TPF1",11);
+  sha3_absorb(&h,s->format == RECURSIVE_WHIR ? "Tiller/TPW1" : "Tiller/TPF1",11);
   absorb_word(&h,PRIME);
   absorb_word(&h,EXPANSION);
   absorb_word(&h,QUERIES);
@@ -82,6 +83,7 @@ static void statement(const Kernel *k, Public *s, int count) {
   absorb_word(&h,domain_size(k->circuit));
   absorb_word(&h,k->model != NULL);
   absorb_word(&h,(unsigned)count);
+  if (s->format == RECURSIVE_WHIR) whir_parameters(&h);
   sha3_absorb(&h,s->entry.program,64);
   sha3_absorb(&h,s->entry.weights,64);
   sha3_absorb(&h,s->entry.base,64);
@@ -118,7 +120,7 @@ static int check_claim(Program *p, const char *path, Hash output) {
   return 0;
 }
 
-static int load_proof(Program *p, const char *path, Proof *proof) {
+static int load_proof(Program *p, const char *path, ProofFormat format, Proof *proof) {
   FILE *f;
   int failed;
   proof->data = malloc(PROOF_CAP+1);
@@ -130,7 +132,8 @@ static int load_proof(Program *p, const char *path, Proof *proof) {
   if (fclose(f) || failed)
     return problem(p,2,"IO","cannot read execution proof","check the proof path");
   if (proof->len > PROOF_CAP)
-    return problem(p,2,"IO_SIZE","execution proof exceeds 4 MiB","use a TPF1 proof");
+    return problem(p,2,"IO_SIZE","execution proof exceeds 4 MiB",
+                   format == RECURSIVE_WHIR ? "use a TPW1 proof" : "use a TPF1 proof");
   return 0;
 }
 
@@ -162,9 +165,10 @@ static void hex_string(Hash h) {
 }
 
 static void receipt(const Public *s, int verify, int count, const Kernel *k, size_t bytes) {
-  printf("{\"schema\":\"tiller-%s-v1\",\"ok\":true,\"program_root\":\"%s\","
+  printf("{\"schema\":\"tiller-%s-v%d\",\"ok\":true,\"program_root\":\"%s\","
          "\"weights_commitment\":\"%s\",\"base_sha3_256\":",
-         verify ? "verify" : "prove",s->entry.program,s->entry.weights);
+         verify ? "verify" : "prove",s->format == RECURSIVE_WHIR ? 2 : 1,
+         s->entry.program,s->entry.weights);
   if (k->model) printf("\"%s\"",s->entry.base);
   else fputs("null",stdout);
   printf(",\"source_sha3_256\":\"%s\",\"input_sha3_256\":\"%s\",\"output_sha3_256\":",
@@ -174,6 +178,12 @@ static void receipt(const Public *s, int verify, int count, const Kernel *k, siz
   hex_string(s->tables);
   fputs(",\"statement\":",stdout);
   hex_string(s->statement);
+  if (s->format == RECURSIVE_WHIR) {
+    unsigned i;
+    printf(",\"format\":\"TPW1\",\"recursion_slots\":%u,\"whir_queries\":[",TAPE_SIZE);
+    for (i = 0; i < WHIR_STAGES; i++) printf("%s%u",i ? "," : "",whir_shape[i].queries);
+    putchar(']');
+  }
   printf(",\"outputs\":%d,\"circuit_rows\":%zu,\"domain_rows\":%u,"
          "\"queries\":%u,\"bytes\":%zu,\"diagnostics\":[]}\n",
          count,k->circuit->rows,domain_size(k->circuit),QUERIES,bytes);
@@ -183,11 +193,12 @@ static int execution(Kernel *k, const Public *s, int verify, const char *path, P
   Program *p = k->program;
   Circuit *c = k->circuit;
   ProofStatus status;
+  int whir = s->format == RECURSIVE_WHIR;
   size_t i;
   if (verify) {
-    int rc = load_proof(p,path,proof);
+    int rc = load_proof(p,path,s->format,proof);
     if (rc) return rc;
-    if (proof->len >= 4+HASH_SIZE && !memcmp(proof->data,"TPF1",4) &&
+    if (proof->len >= 4+HASH_SIZE && !memcmp(proof->data,whir ? "TPW1" : "TPF1",4) &&
         memcmp(proof->data+4,s->statement.b,HASH_SIZE))
       return problem(p,1,"PROOF_STATEMENT","proof is for a different execution",
                      "check the source, model, inputs and ordered observation names");
@@ -196,7 +207,8 @@ static int execution(Kernel *k, const Public *s, int verify, const char *path, P
     if (!fresh_secret(&secret))
       return problem(p,2,"PROOF_RANDOM","cannot read fresh prover randomness",
                      "restore operating system entropy and retry");
-    status = prove_execution(c,s->statement,&secret,proof);
+    status = whir ? prove_whir(c,s->statement,&secret,proof) :
+                    prove_execution(c,s->statement,&secret,proof);
     wipe_bytes(&secret,sizeof(secret));
     if (status == PROOF_MEMORY) return memory_error(p);
     if (status != PROOF_OK)
@@ -211,18 +223,22 @@ static int execution(Kernel *k, const Public *s, int verify, const char *path, P
     if (g->y.id) g->y.value = 0;
     g->z = 0;
   }
-  status = verify_execution(c,s->statement,proof->data,proof->len);
+  status = whir ? verify_whir(c,s->statement,proof->data,proof->len) :
+                  verify_execution(c,s->statement,proof->data,proof->len);
   if (status == PROOF_MEMORY) return memory_error(p);
   if (status != PROOF_OK)
     return problem(p,1,"PROOF_INVALID","invalid execution proof",
-                   "supply the complete unmodified TPF1 proof for this execution");
+                   whir ? "supply the complete TPW1 proof for this execution" :
+                          "supply the complete unmodified TPF1 proof for this execution");
   return verify ? 0 : publish_checked(path,proof->data,proof->len,&p->error);
 }
 
-int proof_command(Kernel *k, Program *p, int verify, const char *path, const char *claim,
+int proof_command(Kernel *k, Program *p, ProofFormat format, int verify,
+                  const char *path, const char *claim,
                   int count, char **names, int *bad_name) {
   const Value *values[TRACE_LIMIT];
   Public s;
+  s.format = format;
   Proof proof = {0};
   int rc;
   *bad_name = select_values(k,p,count,names,values);

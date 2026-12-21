@@ -1,0 +1,1 @@
+{"schema":"tiller-run-v1","ok":true,"trace":[{"name":"lanes","bits":5,"scale":1,"shape":[2,2],"raw":[4,-14,-16,4]},{"name":"changed","kind":"class","size":2,"rank":1},{"name":"half","bits":5,"scale":1,"shape":[],"raw":[4]},{"name":"lanes","bits":5,"scale":1,"shape":[2,2],"raw":[4,-14,-16,4]}],"diagnostics":[]}

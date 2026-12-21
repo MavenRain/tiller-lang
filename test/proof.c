@@ -1,50 +1,6 @@
 /* Exercise the proof verifier after the closed S9 fixture has reduced.
  * Fixed coins are local to this test executable. */
-#include "../src/fri.h"
-#include "../src/run.h"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-static void need(int ok, const char *what) {
-  if (!ok) {
-    fprintf(stderr,"proof: %s\n",what);
-    exit(1);
-  }
-}
-
-static void checked_fixture(Circuit *c) {
-  Model model = {0};
-  Program p = {0};
-  Kernel k = {0};
-  char text[8192];
-  const Value *values[3];
-  char *names[] = {"product","score","vote"};
-  unsigned i;
-  size_t n;
-  FILE *f = fopen("test/s9/model.tl","rb");
-  need(f != NULL,"open model source");
-  n = fread(text,1,sizeof(text),f);
-  need(n < sizeof(text) && !ferror(f) && !fclose(f),"fixture size");
-  need(gguf_load(&model,TEST_BUILD "/tiny.gguf") == MODEL_OK,"load model");
-  c->record = 1;
-  k.model = &model;
-  k.circuit = c;
-  parse(&p,text,n);
-  check_definitions(&k,&p);
-  need(!p.error.code && p.laws == 1 && p.tests == 1 && c->rows == 12,"model law and rows");
-  need(!select_values(&k,&p,3,names,values) && !p.error.code,"select model values");
-  for (i = 0; i < 3; i++) {
-    Signal s = circuit_signal(values[i]);
-    need(s.value == (i == 0 ? -864 : i == 1 ? 240 : 1),"expected value");
-    need(circuit_pin(c,s),"output wire");
-  }
-  need(c->gates[0].kind == G_WEIGHT && c->gates[8].x.id == 2 &&
-       c->gates[8].y.id == 3 && c->gates[8].z == -864,"dequant and multiply wires");
-  free_kernel(&k);
-  free_program(&p);
-  gguf_free(&model);
-}
+#include "proof_fixture.h"
 
 /* Directly evaluate every unmasked identity on H. Then falsify one
  * constraint in each component without touching a hash or a file. */
@@ -236,31 +192,11 @@ static void bad_encoding(Circuit *c, Hash statement, Proof proof) {
   release_commitment(&cm);
 }
 
-/* The CLI gate checks this whole receipt, including TIR1, model,
- * claim and table digests. Use its statement with test-only coins. */
-static Hash fixture_statement(void) {
-  Hash h;
-  char buf[2048], *start;
-  const char *field = "\"statement\":\"";
-  unsigned i;
-  FILE *f = fopen("test/s9/model.verify.json","rb");
-  need(f && fgets(buf,sizeof(buf),f) && !fclose(f),"read pinned receipt");
-  start = strstr(buf,field);
-  need(start != NULL,"find statement");
-  start += strlen(field);
-  need(strspn(start,"0123456789abcdef") == 2*HASH_SIZE &&
-       start[2*HASH_SIZE] == '"',"statement encoding");
-  for (i = 0; i < HASH_SIZE; i++) {
-    unsigned b;
-    need(sscanf(start+2*i,"%2x",&b) == 1,"statement byte");
-    h.b[i] = (unsigned char)b;
-  }
-  return h;
-}
+#include "proof_statement.h"
 
 int main(int argc, char **argv) {
   Circuit c = {0};
-  Hash statement = fixture_statement(), secret = {{2}};
+  Hash statement = fixture_statement("test/s9/model.verify.json"), secret = {{2}};
   Proof p, second;
   unsigned i;
   checked_fixture(&c);
@@ -279,6 +215,7 @@ int main(int argc, char **argv) {
        verify_execution(&c,statement,second.data,second.len) == PROOF_OK,"fresh commitments");
   free(second.data);
   need(verify_execution(&c,secret,p.data,p.len) == PROOF_INVALID,"wrong statement");
+  need(verify_execution(&c,statement,NULL,36) == PROOF_INVALID,"null proof");
   need(verify_execution(&c,statement,p.data,p.len-1) == PROOF_INVALID,"short proof");
   {
     unsigned char *extra = malloc(p.len+1);

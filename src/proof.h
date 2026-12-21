@@ -41,6 +41,7 @@ typedef struct {
 } Proof;
 
 typedef enum { PROOF_OK, PROOF_MEMORY, PROOF_RELATION, PROOF_INVALID } ProofStatus;
+typedef enum { REFERENCE_FRI, RECURSIVE_WHIR } ProofFormat;
 
 void put64(unsigned char *p, F x);
 F get64(const unsigned char *p);
@@ -70,6 +71,7 @@ ProofStatus prove_execution(const Circuit *c, Hash statement, const Hash *secret
 ProofStatus verify_execution(const Circuit *c, Hash statement, const unsigned char *buf,
                              size_t len);
 
-int proof_command(Kernel *k, Program *p, int verify, const char *path, const char *claim,
+int proof_command(Kernel *k, Program *p, ProofFormat format, int verify,
+                  const char *path, const char *claim,
                   int count, char **names, int *bad_name);
 #endif

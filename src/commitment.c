@@ -35,7 +35,9 @@ void bind_hash(Hash *state, unsigned domain, const void *p, size_t size) {
   sha3_absorb(&h,state->b,HASH_SIZE);
   absorb_word(&h,size);
   sha3_absorb(&h,p,size);
-  *state = hash_end(&h);
+  /* TPW1 also uses this encoding to derive its secret coin stream. */
+  sha3_finish(&h,state->b);
+  wipe_bytes(&h,sizeof(h));
 }
 
 E challenge(Hash *state) {

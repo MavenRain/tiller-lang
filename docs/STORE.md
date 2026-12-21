@@ -262,18 +262,23 @@ both exported entry hashes, replay and re-import with one current model.
 
 ## Proofs and compatibility
 
-S9 keeps schema version 2, the application ID, canonical bytes and
+S10 keeps schema version 2, the application ID, canonical bytes and
 trusted type judgments. Trace wiring is transient kernel state. Stored
 type checks and obligations have the same meaning. The standalone
 `circuit_rows` count contributes to neither identities nor cache keys.
 There is no proof blob, proof verdict or randomness in the database.
-An existing S8 store works without migration.
+Existing S8 and S9 stores work without migration. Choosing TPF1 or
+[TPW1](WHIR.md) affects only the separately issued file and receipt.
+Neither the proof format nor its public parameters enter the store.
 
 To [prove a selection](PROOF.md), export the relevant definitions and
 use the resulting source with the exact model. Both proof commands
 check it afresh without reading the store. A one-row alias rename can
 change the exported bytes or requested names even when the content hash
 stays constant. Keep the original export to verify an earlier proof.
+Use the same protocol at both ends, adding `--whir` immediately after
+each proof verb for TPW1. The usual source, row and model limits apply
+to the exported program.
 
 ## What is hashed
 

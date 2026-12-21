@@ -265,12 +265,14 @@ preludes nor a second selection. See [the format and refusals](GGUF.md#augmented
 definitions. WEIGHT is the full GGUF name of the base matrix. Choose
 one output mode per invocation. See [adapter shapes](GGUF.md#lora-adapters).
 
-`prove FILE OUT NAME [NAME ...]` writes a fresh TPF1 file.
-`verify [--claim JSON] FILE PROOF NAME [NAME ...]` checks the same
-source, model and ordered observations. Both use the same global options
-as source `run`. With `--claim` supply the exact successful run line
-including its LF. Without that option `verify` reconstructs the claim.
-See [the receipt and trust boundary](PROOF.md).
+`prove [--whir] FILE OUT NAME [NAME ...]` writes a fresh proof.
+`verify [--whir] [--claim JSON] FILE PROOF NAME [NAME ...]` checks
+the same source, model and ordered observations. Both use the same
+global options as source `run`. Choose TPF1 by default or add
+`--whir` immediately after both verbs for [TPW1](WHIR.md).
+There is no format detection or fallback. Give `--claim` the exact
+successful run line including its LF. Without that option `verify`
+reconstructs the claim. See [receipts and trust](PROOF.md).
 
 ## Checks and refusals
 

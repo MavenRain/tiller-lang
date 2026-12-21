@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define LANGC_VERSION "0.9.0-s9"
+#define LANGC_VERSION "0.10.0-s10"
 
 typedef struct {
   const char *model, *prelude[2];
@@ -14,6 +14,7 @@ typedef struct {
   int count;
   char **names;
   ArtifactMode mode;
+  ProofFormat format;
   const char *output, *target, *claim;
 } Inputs;
 
@@ -82,13 +83,13 @@ char *load_source(const char *file, Program *p) {
   return load_program(NULL, file, p);
 }
 
-static void json(const Program *p, Mode mode, int observation) {
+static void json(const Program *p, Mode mode, int observation, ProofFormat format) {
   const Diagnostic *e = &p->error;
   if (mode == RUN || mode == ARTIFACT)
     fputs("{\"schema\":\"tiller-run-v1\",\"ok\":false,\"trace\":[],\"diagnostics\":[", stdout);
   else if (mode == PROVE || mode == VERIFY)
-    printf("{\"schema\":\"tiller-%s-v1\",\"ok\":false,\"diagnostics\":[",
-           mode == PROVE ? "prove" : "verify");
+    printf("{\"schema\":\"tiller-%s-v%d\",\"ok\":false,\"diagnostics\":[",
+           mode == PROVE ? "prove" : "verify", format == RECURSIVE_WHIR ? 2 : 1);
   else if (mode == COMPILE)
     fputs("{\"schema\":\"tiller-compile-v1\",\"ok\":false,\"diagnostics\":[", stdout);
   else printf("{\"schema\":\"tiller-check-v1\",\"ok\":%s,\"counts\":{\"parsed\":%zu,"
@@ -192,7 +193,7 @@ static Verdict process(const char *file, Mode mode, Inputs in) {
       if (!e->code) p.circuit_rows = circuit.rows;
       if (!e->code && mode == RUN) observation = write_trace(&k, &p, in.count, in.names);
       if (!e->code && circuit.record)
-        v = (Verdict)proof_command(&k, &p, mode == VERIFY, in.output, in.claim,
+        v = (Verdict)proof_command(&k, &p, in.format, mode == VERIFY, in.output, in.claim,
                                    in.count, in.names, &observation);
       else if (!e->code && mode == COMPILE)
         v = (Verdict)compile_artifact(&k, &p, in.mode, in.output, in.target, in.count, in.names);
@@ -204,7 +205,7 @@ static Verdict process(const char *file, Mode mode, Inputs in) {
   }
   if (mode == JSON || ((mode == RUN || mode == ARTIFACT || mode == COMPILE ||
                        mode == PROVE || mode == VERIFY) && e->code))
-    json(&p, mode, observation);
+    json(&p, mode, observation, in.format);
   if (mode == CHECK && v == ACCEPT) puts("ok");
   if (e->code) {
     fprintf(stderr, "langc: %s %u:%u: %s (hint: %s)\n", e->code, e->at.line, e->at.col,
@@ -221,12 +222,13 @@ int main(int argc, char **argv) {
     puts("tiller langc " LANGC_VERSION);
     return finish(ACCEPT);
   }
-  if (argc > 2 && !strcmp(argv[1], "--gguf")) {
+  if (argc > 2 && !strcmp(argv[1], "--gguf") && strncmp(argv[2], "--", 2)) {
     in.model = argv[2];
     argv += 2;
     argc -= 2;
   }
-  while (argc > 2 && !strcmp(argv[1], "--prelude") && in.libraries < 2) {
+  while (argc > 2 && !strcmp(argv[1], "--prelude") && in.libraries < 2 &&
+         strncmp(argv[2], "--", 2)) {
     in.prelude[in.libraries++] = argv[2];
     argv += 2;
     argc -= 2;
@@ -237,11 +239,17 @@ int main(int argc, char **argv) {
     return process(argv[3], JSON, in);
   if (argc >= 4 && (!strcmp(argv[1], "prove") || !strcmp(argv[1], "verify"))) {
     int start = 2, checking = !strcmp(argv[1], "verify");
-    if (checking && !strcmp(argv[start], "--claim")) {
+    if (!strcmp(argv[start], "--whir")) {
+      in.format = RECURSIVE_WHIR;
+      start++;
+    }
+    if (checking && argc > start+1 && !strcmp(argv[start], "--claim") &&
+        strncmp(argv[start+1], "--", 2)) {
       in.claim = argv[start+1];
       start += 2;
     }
-    if (argc >= start+2 && strncmp(argv[start], "--", 2)) {
+    if (argc >= start+2 && strncmp(argv[start], "--", 2) &&
+        strncmp(argv[start+1], "--", 2)) {
       in.output = argv[start+1];
       in.count = argc-start-2;
       in.names = argv+start+2;
@@ -252,12 +260,14 @@ int main(int argc, char **argv) {
     int start = 2;
     if (!strcmp(argv[start], "--bundle")) { in.mode = BUNDLE; start++; }
     else if (!strcmp(argv[start], "--control")) { in.mode = CONTROL_VECTOR; start++; }
-    else if (!strcmp(argv[start], "--lora") && argc > start+1) {
+    else if (!strcmp(argv[start], "--lora") && argc > start+1 &&
+             strncmp(argv[start+1], "--", 2)) {
       in.mode = LORA_ADAPTER;
       in.target = argv[start+1];
       start += 2;
     }
-    if (argc >= start + 2 && strncmp(argv[start], "--", 2)) {
+    if (argc >= start + 2 && strncmp(argv[start], "--", 2) &&
+        strncmp(argv[start + 1], "--", 2)) {
       in.output = argv[start + 1];
       in.count = argc - start - 2;
       in.names = argv + start + 2;
@@ -283,8 +293,8 @@ int main(int argc, char **argv) {
   fputs("usage: langc --version\n"
         "       langc [--gguf FILE] [--prelude FILE] [--prelude FILE] check [--json] FILE\n"
         "       langc [--gguf FILE] [--prelude FILE] [--prelude FILE] run FILE NAME [NAME ...]\n"
-        "       langc [--gguf FILE] [--prelude LIB] [--prelude LIB] prove FILE OUT NAME [NAME ...]\n"
-        "       langc [--gguf FILE] [--prelude LIB] [--prelude LIB] verify [--claim JSON] FILE PROOF NAME [NAME ...]\n"
+        "       langc [--gguf FILE] [--prelude LIB] [--prelude LIB] prove [--whir] FILE OUT NAME [NAME ...]\n"
+        "       langc [--gguf FILE] [--prelude LIB] [--prelude LIB] verify [--whir] [--claim JSON] FILE PROOF NAME [NAME ...]\n"
         "       langc --gguf BASE [--prelude LIB] [--prelude LIB] compile [--bundle|--control] FILE OUT NAME [NAME ...]\n"
         "       langc --gguf BASE [--prelude LIB] [--prelude LIB] compile --lora WEIGHT FILE OUT A B\n"
         "       langc [--gguf BASE] run --artifact OUT\n"

@@ -42,7 +42,7 @@ static void same(const char *actual, const char *expected) {
 
 static void output(const char *path, const char *fragment) {
   FILE *f = fopen(path, "rb");
-  char buf[1024];
+  char buf[2048];
   size_t n;
   require(f != NULL, path);
   n = fread(buf, 1, sizeof(buf) - 1, f);
@@ -53,11 +53,16 @@ static void output(const char *path, const char *fragment) {
   fclose(f);
 }
 
-/* Name the verb after any --gguf or --prelude pair, as run() did. */
-static const char *verb_of(const char *const *args) {
-  int i = 1;
+/* Locate the verb after any --gguf or --prelude pair, as run() did. */
+static unsigned verb_index(const char *const *args) {
+  unsigned i = 1;
   while (args[i] && args[i + 1] &&
          (!strcmp(args[i], "--gguf") || !strcmp(args[i], "--prelude"))) i += 2;
+  return i;
+}
+
+static const char *verb_of(const char *const *args) {
+  unsigned i = verb_index(args);
   return args[i] ? args[i] : "langc";
 }
 
@@ -784,7 +789,77 @@ static void edited_copy(const char *from, const char *to, const char *word, char
   require(f && fwrite(buf, 1, n, f) == n && !fclose(f), "write changed fixture");
 }
 
-static void fixture_bindings(const char *proof, const char *claim, const char *caption) {
+/* Exercise the identical proof cases with both explicit protocol choices. */
+static void proof_command(int whir, const char *const *args, int want,
+                          const char *out, const char *diagnostic) {
+  const char *with_flag[80];
+  unsigned i, n = 0, at = verb_index(args);
+  const char *verb = args[at] ? args[at] : "langc";
+  require(!strcmp(verb, "prove") || !strcmp(verb, "verify"), "proof verb");
+  for (i = 0; args[i]; i++) {
+    require(n + 2 < sizeof(with_flag)/sizeof(*with_flag), "proof arguments");
+    with_flag[n++] = args[i];
+    if (whir && i == at) {
+      with_flag[n++] = "--whir";
+      whir = 0;
+    }
+  }
+  with_flag[n] = NULL;
+  command(with_flag, want, out, diagnostic);
+}
+
+/* The selected result depends on 128 * 8 * 256 divisions and a final
+ * negation. No dead definitions can disappear from this graph to move
+ * it below the proof limit. */
+static void proof_limits(void) {
+  char dir[] = TEST_BUILD "/row-limit-XXXXXX";
+  char image[sizeof(dir)+16], proof[sizeof(dir)+16];
+  const char *file = "test/s10/above.tl";
+  const char *source[] = {"langc", TINY_ARGS, "run", file, "answer", NULL};
+  const char *compile[] = {"langc", TINY_ARGS, "compile", file, image, "answer", NULL};
+  const char *replay[] = {"langc", TINY_ARGS, "run", "--artifact", image, NULL};
+  const char *args[] = {"langc", TINY_ARGS, "prove", file, proof, "answer", NULL};
+  const char *shared[] = {"langc", "run", "test/s10/shared.tl",
+                          "lanes", "changed", "half", "lanes", NULL};
+  const char *doubled[] = {"langc", "prove", "--whir", "--whir", file, proof, "answer", NULL};
+  const char *late[] = {"langc", "verify", "--claim", "test/s10/above.run.json",
+                        "--whir", file, proof, "answer", NULL};
+  const char *flag_out[] = {"langc", "prove", "test/s9/edges.tl", "--whir", "operations", NULL};
+  const char *flag_claim[] = {"langc", "verify", "--claim", "--whir", file, proof, "answer", NULL};
+  const char *flag_bundle[] = {"langc", TINY_ARGS, "compile", file, "--bundle", "answer", NULL};
+  const char *flag_gguf[] = {"langc", "--gguf", "--prelude", "prelude/llama.tl",
+                             "check", "test/s10/shared.tl", NULL};
+  int format;
+  current = "S10 observations and row limit";
+  require(mkdtemp(dir) != NULL, "fresh row-limit directory");
+  snprintf(image, sizeof(image), "%s/over.gguf", dir);
+  snprintf(proof, sizeof(proof), "%s/no-proof", dir);
+  command(shared, 0, OUT, "");
+  same(OUT, "test/s10/shared.run.json");
+  command(source, 0, OUT, "");
+  same(OUT, "test/s10/above.run.json");
+  command(compile, 0, OUT, "");
+  command(replay, 0, OUT, "");
+  same(OUT, "test/s10/above.run.json");
+  command(doubled, 2, OUT, "usage: langc");
+  command(late, 2, OUT, "usage: langc");
+  command(flag_out, 2, OUT, "usage: langc");
+  command(flag_claim, 2, OUT, "usage: langc");
+  command(flag_bundle, 2, OUT, "usage: langc");
+  command(flag_gguf, 2, OUT, "usage: langc");
+  for (format = 0; format < 2; format++) {
+    args[3] = "prove";
+    proof_command(format, args, 1, OUT, "PROOF_LIMIT");
+    output(OUT, "\"code\":\"PROOF_LIMIT\"");
+    args[3] = "verify";
+    proof_command(format, args, 1, OUT, "PROOF_LIMIT");
+    output(OUT, "\"code\":\"PROOF_LIMIT\"");
+  }
+  require(!remove(image) && !rmdir(dir), "replay complete and no proof written");
+  puts("s10 gate: 262145 reachable rows replay, both proof formats refuse");
+}
+
+static void fixture_bindings(int whir, const char *proof, const char *claim, const char *caption) {
   const char *bad_claim[] = {"langc", TINY_ARGS, "verify", "--claim", claim, "test/s9/model.tl",
                             proof, "product", "score", "vote", NULL};
   const char *run_other[] = {"langc", "--gguf", caption, "run", "test/s9/model.tl",
@@ -793,30 +868,30 @@ static void fixture_bindings(const char *proof, const char *claim, const char *c
                               "test/s9/model.run.json", "test/s9/model.tl", proof,
                               "product", "score", "vote", NULL};
   edited_copy("test/s9/model.run.json", claim, "864]", '7');
-  command(bad_claim, 1, OUT, "PROOF_CLAIM");
+  proof_command(whir, bad_claim, 1, OUT, "PROOF_CLAIM");
   edited_copy(TEST_BUILD "/tiny.gguf", caption, "tiller ", 'T');
   command(run_other, 0, OUT, "");
   same(OUT, "test/s9/model.run.json");
-  command(check_other, 1, OUT, "PROOF_STATEMENT");
+  proof_command(whir, check_other, 1, OUT, "PROOF_STATEMENT");
   require(!remove(caption), "remove adjusted model");
 }
 
-static void repeated_names(const char *proof) {
+static void repeated_names(int whir, const char *proof) {
   const char *args[70] = {"langc", "prove", "test/s9/edges.tl", proof};
   unsigned i;
   for (i = 4; i < 68; i++) args[i] = "operations";
-  command(args, 0, OUT, "");
+  proof_command(whir, args, 0, OUT, "");
   args[1] = "verify";
-  command(args, 0, OUT, "");
+  proof_command(whir, args, 0, OUT, "");
   output(OUT, "\"outputs\":64,");
   args[68] = "operations";
-  command(args, 1, OUT, "RUN_COUNT");
+  proof_command(whir, args, 1, OUT, "RUN_COUNT");
   args[67] = NULL;
-  command(args, 1, OUT, "PROOF_STATEMENT");
+  proof_command(whir, args, 1, OUT, "PROOF_STATEMENT");
   require(!remove(proof), "remove proof of repeated observations");
 }
 
-static void proof_cases(void) {
+static void proof_cases(int whir) {
   char dir[] = TEST_BUILD "/proof-XXXXXX";
   char proof[sizeof(dir)+24], second[sizeof(proof)], claim[sizeof(proof)], image[sizeof(proof)];
   char caption[sizeof(proof)];
@@ -848,7 +923,7 @@ static void proof_cases(void) {
   const char *q8[] = {"langc", TINY_ARGS, "prove", "test/s5/blocks.tl", second, "decoded", NULL};
   const char *check_q8[] = {"langc", TINY_ARGS, "verify", "test/s5/blocks.tl", second, "decoded", NULL};
   FILE *f;
-  current = "S9 proof CLI";
+  current = whir ? "S10 proof CLI" : "S9 proof CLI";
   require(mkdtemp(dir) != NULL, "fresh proof directory");
   snprintf(caption, sizeof(caption), "%s/caption.gguf", dir);
   snprintf(proof, sizeof(proof), "%s/reading.tpf", dir);
@@ -859,64 +934,70 @@ static void proof_cases(void) {
   command(compile, 0, OUT, "");
   receipt_field("\"program_root\":\"", root);
   receipt_field("\"weights_commitment\":\"", manifest);
-  command(prove, 0, OUT, "");
-  output(OUT, "\"schema\":\"tiller-prove-v1\",\"ok\":true");
+  proof_command(whir, prove, 0, OUT, "");
+  output(OUT, whir ? "\"schema\":\"tiller-prove-v2\",\"ok\":true" :
+                     "\"schema\":\"tiller-prove-v1\",\"ok\":true");
   output(OUT, root);
   output(OUT, manifest);
-  output(OUT, "\"circuit_rows\":8627,\"domain_rows\":16384,\"queries\":96,\"bytes\":706324");
+  output(OUT, whir ? "\"circuit_rows\":8627,\"domain_rows\":16384,\"queries\":96,\"bytes\":189876" :
+                     "\"circuit_rows\":8627,\"domain_rows\":16384,\"queries\":96,\"bytes\":706324");
   receipt_field("\"statement\":\"", statement);
   receipt_field("\"output_sha3_256\":\"", output_hash);
-  command(verify, 0, OUT, "");
-  output(OUT, "\"schema\":\"tiller-verify-v1\",\"ok\":true");
+  proof_command(whir, verify, 0, OUT, "");
+  output(OUT, whir ? "\"schema\":\"tiller-verify-v2\",\"ok\":true" :
+                     "\"schema\":\"tiller-verify-v1\",\"ok\":true");
   output(OUT, statement);
   output(OUT, output_hash);
-  command(other, 1, OUT, "PROOF_STATEMENT");
-  command(reordered, 1, OUT, "PROOF_STATEMENT");
-  command(extra, 1, OUT, "PROOF_STATEMENT");
+  proof_command(whir, other, 1, OUT, "PROOF_STATEMENT");
+  proof_command(whir, reordered, 1, OUT, "PROOF_STATEMENT");
+  proof_command(whir, extra, 1, OUT, "PROOF_STATEMENT");
   flip(claim, 4);
-  command(verify, 1, OUT, "PROOF_CLAIM");
+  proof_command(whir, verify, 1, OUT, "PROOF_CLAIM");
   flip(claim, 4);
   flip(proof, 37);
-  command(verify, 1, OUT, "PROOF_INVALID");
+  proof_command(whir, verify, 1, OUT, "PROOF_INVALID");
   flip(proof, 37);
-  flip(proof, 706323);
-  command(verify, 1, OUT, "PROOF_INVALID");
-  flip(proof, 706323);
-  command(verify, 0, OUT, "");
-  command(bad_entry, 1, OUT, "RUN_OUTPUT");
-  command(bad_name, 1, OUT, "RUN_NAME");
+  flip(proof, whir ? 189875 : 706323);
+  proof_command(whir, verify, 1, OUT, "PROOF_INVALID");
+  flip(proof, whir ? 189875 : 706323);
+  proof_command(whir, verify, 0, OUT, "");
+  proof_command(whir, bad_entry, 1, OUT, "RUN_OUTPUT");
+  proof_command(whir, bad_name, 1, OUT, "RUN_NAME");
   output(OUT, "\"observation\":1");
-  command(bad_law, 1, OUT, "PATH_BOUNDARY");
-  command(none, 1, OUT, "RUN_COUNT");
-  command(verify_edges, 2, OUT, "IO 0:0");
+  proof_command(whir, bad_law, 1, OUT, "PATH_BOUNDARY");
+  proof_command(whir, none, 1, OUT, "RUN_COUNT");
+  proof_command(whir, verify_edges, 2, OUT, "IO 0:0");
   output(OUT, "\"code\":\"IO\"");
-  command(edges, 0, OUT, "");
-  output(OUT, "\"circuit_rows\":8,\"domain_rows\":512,\"queries\":96,\"bytes\":406644");
-  command(edges, 2, OUT, "IO 0:0");
+  proof_command(whir, edges, 0, OUT, "");
+  output(OUT, whir ? "\"circuit_rows\":8,\"domain_rows\":512,\"queries\":96,\"bytes\":189876" :
+                     "\"circuit_rows\":8,\"domain_rows\":512,\"queries\":96,\"bytes\":406644");
+  proof_command(whir, edges, 2, OUT, "IO 0:0");
   output(OUT, "\"code\":\"IO\"");
-  command(verify_edges, 0, OUT, "");
+  proof_command(whir, verify_edges, 0, OUT, "");
   f = fopen(second, "ab");
   require(f && fputc(0, f) != EOF && !fclose(f), "append to proof");
-  command(verify_edges, 1, OUT, "PROOF_INVALID");
+  proof_command(whir, verify_edges, 1, OUT, "PROOF_INVALID");
   f = fopen(second, "wb");
   require(f && !fseek(f, 4L*1024*1024, SEEK_SET) && fputc(0, f) != EOF && !fclose(f),
           "oversized proof");
-  command(verify_edges, 2, OUT, "IO_SIZE");
+  proof_command(whir, verify_edges, 2, OUT, "IO_SIZE");
   require(!remove(second), "remove oversized proof");
-  command(fixture, 0, OUT, "");
-  command(check_fixture, 0, OUT, "");
-  same(OUT, "test/s9/model.verify.json");
-  fixture_bindings(second, claim, caption);
+  proof_command(whir, fixture, 0, OUT, "");
+  proof_command(whir, check_fixture, 0, OUT, "");
+  same(OUT, whir ? "test/s10/model.verify.json" : "test/s9/model.verify.json");
+  proof_command(!whir, check_fixture, 1, OUT, "PROOF_INVALID");
+  fixture_bindings(whir, second, claim, caption);
   require(!remove(second), "remove model proof");
-  repeated_names(second);
-  command(slopes, 0, OUT, "");
-  command(check_slopes, 0, OUT, "");
+  repeated_names(whir, second);
+  proof_command(whir, slopes, 0, OUT, "");
+  proof_command(whir, check_slopes, 0, OUT, "");
   require(!remove(second), "remove slope proof");
-  command(q8, 0, OUT, "");
-  command(check_q8, 0, OUT, "");
+  proof_command(whir, q8, 0, OUT, "");
+  proof_command(whir, check_q8, 0, OUT, "");
   require(!remove(second) && !remove(image) && !remove(claim) && !remove(proof) && !rmdir(dir),
           "remove proof fixtures");
-  puts("s9 CLI: reading, claim, model, source, order, Q8_0, slopes, clipping and proof files ok");
+  printf("%s CLI: reading, claim, model, source, order, Q8_0, slopes, clipping and proof files ok\n",
+         whir ? "s10" : "s9");
 }
 
 int main(void) {
@@ -985,6 +1066,13 @@ int main(void) {
   model = TEST_BUILD "/tiny.gguf";
   CASE("test/s9/model", "test/s9/model.tl", "");
   verify_totals("s9", 2, 18, 2, 2, 1);
-  proof_cases();
+  model = NULL;
+  CASE("test/s10/shared", "test/s10/shared.tl", "");
+  CASE("test/s10/above", "test/s10/above.tl", "");
+  CASE("test/s10/odd", "test/s10/odd.tl", "PATH_BOUNDARY 3:43");
+  verify_totals("s10", 2, 150, 2, 2, 1);
+  proof_limits();
+  proof_cases(0);
+  proof_cases(1);
   return 0;
 }

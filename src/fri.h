@@ -16,6 +16,11 @@ typedef struct {
 } Verifier;
 
 void batch_weights(Batch *b, Hash *state, const Evaluations *evals);
+E deep_value(const Batch *b, F x, const F *w, const F *a, const F *q);
+E fold_pair(E left, E right, E coin, F inverse);
+int finish_fold(Matrix *last, F offset, Proof *out, Hash *state);
+int claims_at(Commitment *trees, unsigned n, Batch *b, Hash *state, Proof *out);
+ProofStatus read_claims(const Circuit *c, Reader *in, Hash *state, Verifier *v);
 int fri_commit(Commitment *trees, unsigned n, Batch *batch, Coins *coins, Proof *out, Hash *state);
 ProofStatus verify_start(const Circuit *c, Reader *in, Hash *state, Verifier *v);
 int fri_receive(Reader *in, Verifier *v, Hash *state);

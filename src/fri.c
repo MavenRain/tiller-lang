@@ -21,7 +21,7 @@ void batch_weights(Batch *b, Hash *state, const Evaluations *evals) {
 /* Combining evaluations at z and at g*z binds both the current and
  * shifted accumulator. The affine factor restores the degree lost in
  * division. The independent last column hides the folding transcript. */
-static E initial(const Batch *b, F x, const F *w, const F *a, const F *q) {
+E deep_value(const Batch *b, F x, const F *w, const F *a, const F *q) {
   E sum = b->constant, other, batch, pt = base(x);
   unsigned i;
   for (i = 0; i < MAIN; i++) sum = eadd(sum,scale(b->weight[i],w[i]));
@@ -34,23 +34,24 @@ static E initial(const Batch *b, F x, const F *w, const F *a, const F *q) {
   return eadd(load_ext(q+3*MASK),emul(batch,eadd(base(1),scale(b->eta,x))));
 }
 
-static E fold_pair(E left, E right, E coin, F inverse) {
+E fold_pair(E left, E right, E coin, F inverse) {
   E odd = scale(esub(left,right),inverse);
   return scale(eadd(eadd(left,right),emul(coin,odd)),(PRIME+1)/2);
 }
 
 static E from_matrices(Commitment *trees, const Batch *b, unsigned index, F x) {
-  return initial(b,x,row(&trees[0].matrix,index),row(&trees[1].matrix,index),
+  return deep_value(b,x,row(&trees[0].matrix,index),row(&trees[1].matrix,index),
                  row(&trees[2].matrix,index));
 }
 
 /* Only the first eight coefficients are sent. Check the high part here
  * as a separate diagnostic for prover errors. */
-static int finish_fold(Matrix *last, F offset, Proof *out, Hash *state) {
+int finish_fold(Matrix *last, F offset, Proof *out, Hash *state) {
   F v[FINAL*EXPANSION/2];
   E coefficients[FINAL];
   size_t begin = out->len;
   unsigned i, j;
+  if (last->rows != FINAL*EXPANSION/2) return 0;
   for (j = 0; j < 3; j++) {
     for (i = 0; i < last->rows; i++) v[i] = row(last,i)[j];
     fft(v,last->rows,offset,1);
@@ -137,8 +138,8 @@ static int query(Reader *in, const Verifier *v, unsigned index) {
   if (!authenticate(in,v->roots[0],0,length,MAIN,index,w) ||
       !authenticate(in,v->roots[1],1,length,3*AUX,index,a) ||
       !authenticate(in,v->roots[2],2,length,3*PIECES,index,q)) return 0;
-  left = initial(&v->batch,x,w,a,q);
-  right = initial(&v->batch,fsub(0,x),w+MAIN,a+3*AUX,q+3*PIECES);
+  left = deep_value(&v->batch,x,w,a,q);
+  right = deep_value(&v->batch,fsub(0,x),w+MAIN,a+3*AUX,q+3*PIECES);
   for (level = 0; level < v->rounds; level++) {
     want = fold_pair(left,right,v->fold[level],finv(x));
     x = fmul(x,x);

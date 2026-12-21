@@ -549,8 +549,8 @@ fixtures.
 
 ## Execution rows
 
-S9 observes numeric reduction inside the checker. A reduced value can
-carry a transient wire number. Conversion, substitution, representations
+The checker observes numeric reduction for the S9 and S10 proof formats.
+A reduced value can carry a transient wire number. Conversion, substitution, representations
 of finite classes and the store ignore this number. A concrete operation
 can disappear from the normal form and still have a row. For example,
 [the model law](../test/s9/model.tl) decodes eight lanes and computes a
@@ -569,8 +569,14 @@ Project a closed observable first.
 See [the trace and AIR](PROOF.md#trace-and-trust-boundary) for the
 integer bounds, padding, LogUp connections and public compiler
 assumptions. Language proofs still use the ordinary path judgment.
-A TPF1 receipt describes an execution and carries no authority to
-introduce a path or bypass an obligation.
+TPF1 and [TPW1](WHIR.md) describe executions. Neither receipt can
+introduce a path or bypass an obligation. Both verifiers receive the
+same public wiring, constants and output pins after the compiler clears
+computed operands and results. TPW1 proves the opening and folding
+checks of the inner verifier with a fixed-size WHIR argument. The
+public verifier still checks the AIR identity and reconstructs the
+schedule. No new kernel rule, type, reduction or canonical byte is
+required. The proof row cap leaves ordinary checking and replay intact.
 
 ## Checked store reuse
 

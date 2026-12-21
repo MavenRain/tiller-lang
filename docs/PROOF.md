@@ -1,10 +1,12 @@
 # Proving a checked execution
 
-S9 is a reference implementation for closed Tiller source. It gives the
-verifier the source and any model. A TPF1 proof covers the arithmetic of
-the checked execution, including work done during normalization. A verifier
-still runs the trusted front end. Verification has a linear public setup
-cost. There is no private prompt or private model input in this CLI.
+S10 offers two proofs of the same closed execution. The default TPF1
+is the S9 FRI reference. [TPW1](WHIR.md) proves the inner opening and
+fold equations with a recursive WHIR argument of fixed size. Both
+cover the arithmetic of the checked execution including normalization.
+Both use the trusted front end and a public setup that scales with the
+program and domain. There is no private prompt or private model input
+in this CLI.
 
 ## Try it
 
@@ -18,20 +20,24 @@ build/langc --gguf build/llama.gguf --prelude prelude/llama.tl verify examples/r
 ```
 
 To supply an independent output claim, save the complete [source run](RUN.md#source-executor)
-as a file and add `--claim FILE` immediately after `verify`. Here is an
-example using the committed trace for the slope and endpoint test.
+as a file and add `--claim FILE` immediately after `verify` or
+`verify --whir`. These examples use the committed traces for the
+slope and endpoint test and the small model.
 
 ```text
 build/langc prove test/s8/tables.tl build/slopes.tpf pull
 build/langc verify --claim test/s8/tables.run.json test/s8/tables.tl build/slopes.tpf pull
+build/langc --gguf build/tiny.gguf prove --whir test/s9/model.tl build/model.tpw product score vote
+build/langc --gguf build/tiny.gguf verify --whir --claim test/s9/model.run.json test/s9/model.tl build/model.tpw product score vote
 ```
 
 A proof requires 1 to 64 names observable by `run`. Request order, spelling
 and repetitions matter. The claim is exactly the `tiller-run-v1` line
 including its final LF. With no claim file the verifier derives this line
 from the checked names. Require exit 0, `ok` true and a complete
-`tiller-verify-v1` response. A successful `tiller-prove-v1` response has
-the same fields. The issuer checks its own proof before publishing it by
+`tiller-verify-v1` (TPF1) or `tiller-verify-v2` (TPW1) response.
+The matching `tiller-prove-v1` or `tiller-prove-v2` response has the
+same fields. Each issuer checks its own proof before publishing it by
 the [exclusive write procedure](GGUF.md#validation-and-diagnostics).
 Proving requires a working OS entropy source. Neither command opens a
 store, evaluates an artifact or contacts a model service.
@@ -51,12 +57,15 @@ file supplies no keys, security parameters, row counts or expected outputs.
 | Program tables | `table_root` commits the specialized schedule, public constants and terminal pins. |
 | Parameters | Version, field modulus, expansion, query count, final coefficient count, live and padded row counts, model flag and output count. |
 
-All digests use [SHA3-256](https://csrc.nist.gov/pubs/fips/202/final).
-For `statement`, hash ASCII `Tiller/TPF1`, the parameters in table order
+All statement digests use [SHA3-256](https://csrc.nist.gov/pubs/fips/202/final).
+For TPF1 `statement`, hash ASCII `Tiller/TPF1`, the parameters in table order
 after the version (eight little-endian u64 words), then the entry, tensor,
 whole-file, combined source and stimulus digests as 64 lowercase hex bytes
 each. Append the output and table digests as 32 raw bytes each. The
-statement is independent of the prover's coins.
+statement is independent of the prover's coins. TPW1 uses
+`Tiller/TPW1` and [additional public parameters](WHIR.md#public-work-and-statement).
+Choose a format explicitly at issuance and verification. The verifier
+does not negotiate or fall back based on untrusted bytes.
 
 The table encoding starts with `TBL1` and the unpadded length. For each
 instruction in emission order, write the [kind](../src/circuit.h), then
@@ -99,8 +108,9 @@ the laws even when only one value is requested. There is no AIR for C
 instructions, syntax derivations, the truth of arbitrary paths, GGUF
 parsing, or SQLite. The public schedule may reveal branches, repetition
 and table choices. Verification rebuilds it and discards intermediate
-operands and results before the [protocol verifier](../src/protocol.c)
-checks the openings. Its algebraic input consists of the public schedule,
+operands and results before the [reference verifier](../src/protocol.c)
+or the [recursive verifier](../src/whir.c) checks the proof.
+The algebraic input consists of the public schedule,
 the output pins and the statement. An accepted graph replay alone cannot
 satisfy this check.
 
@@ -227,6 +237,10 @@ S(g*X) - S(X) - (I-J+P0+P1+P2+P3-B-mean)
 
 ## Commitments and low degree
 
+The following protocol describes TPF1. TPW1 shares the trace, masking
+and arithmetic of steps 1 through 5. It replaces the inner commitment
+hash, groups the folds and proves their verification recursively.
+
 1. Pad to n, the next power of two with minimum 512. H is the order-n
    subgroup. Use the coset 7 times the subgroup of order 16n for
    evaluations. Its generator is 7^((p-1)/(16n)). An H step therefore
@@ -302,7 +316,8 @@ fails on a short read. The counter stream hashes `Tiller/coins1`, the
 secret and a little-endian u64 counter starting at zero. Salt blocks
 and mask words consume disjoint output. Reject field candidates at least
 p. Neither a seed flag nor a test-seed environment variable exists.
-Fixed coins occur only in the [protocol test](../test/proof.c).
+Fixed coins are confined to test programs. The [TPW1 key and salt
+domains](WHIR.md#coins-costs-and-limits) are separate.
 
 The masking design follows [A note on adding zero-knowledge to STARKs](https://eprint.iacr.org/2024/1037).
 At most 192 base points per column are opened directly; because the
@@ -332,27 +347,38 @@ audit or certified quantum security level. Use it for experiments.
 At the row cap the evaluation coset has 4,194,304 positions. Proving
 can need several GiB of RAM. The verifier materializes fixed columns for
 n rows. Proof input is capped at 4 MiB. The verifier processes only
-closed source observations. WHIR, recursive compression and a verifier
-working from commitments without the public compiler are outside S9.
+closed source observations. [S10](WHIR.md) keeps this public compiler
+requirement. Its fixed outer proof adds work to the prover even on the
+smallest fixture.
 
 ## Measurements and checks
 
-The following files were proved and verified on the local synthetic
-fixtures. Sizes include the statement, all paths, the mask column and
-all openings. For fixed n the encoding has a fixed length.
+Sizes count the entire serialized proof. The same observations, model,
+TIR1 entry, TWT1 manifest, public table and run line are used for both
+formats. The statement digests differ by protocol. TPW1 includes all
+inner public messages and the outer argument. See the [byte accounting](WHIR.md#complete-byte-accounting)
+for the exact breakdown and additional public inputs.
 
-| Source and selection | Rows | Padded n | Bytes |
-| --- | ---: | ---: | ---: |
-| [Model fixture](../test/s9/model.tl), product, score and vote | 12 | 512 | 406,644 |
-| [Edge arithmetic](../test/s9/edges.tl), operations | 8 | 512 | 406,644 |
-| [Reading](../examples/read.tl), hidden, score, threshold and vote | 8,627 | 16,384 | 706,324 |
-| [Forward](../test/s6/forward.tl), all 58 labelled observations | 18,195 | 32,768 | 775,476 |
-| [Pairs](../test/s6/pairs.tl), all 64 pairs | 65,672 | 131,072 | 922,996 |
-| [Control](../examples/control.tl), direction, both logits, token choices and completion | 16,628 | 32,768 | 775,476 |
-| [Greedy prompts](../test/s7/prompts.tl), g0 through g7 | 173,456 | 262,144 | 1,001,364 |
-| [Greedy prompts](../test/s7/prompts.tl), g00 through g77 | 173,456 | 262,144 | 1,001,364 |
-| [Training](../examples/train.tl), both histories and vote records | 38,683 | 65,536 | 847,700 |
-| [Adapter factors](../examples/train.tl), adapterA and adapterB against LoRA replay | 38,683 | 65,536 | 847,700 |
+| Source and selection | Rows | Padded n | TPF1 bytes | TPW1 bytes |
+| --- | ---: | ---: | ---: | ---: |
+| [Model fixture](../test/s9/model.tl), product, score and vote | 12 | 512 | 406,644 | 189,876 |
+| [Edge arithmetic](../test/s9/edges.tl), operations | 8 | 512 | 406,644 | 189,876 |
+| [Reading](../examples/read.tl), hidden, score, threshold and vote | 8,627 | 16,384 | 706,324 | 189,876 |
+| [Forward](../test/s6/forward.tl), all 58 labelled observations | 18,195 | 32,768 | 775,476 | 189,876 |
+| [Pairs](../test/s6/pairs.tl), all 64 pairs | 65,672 | 131,072 | 922,996 | 189,876 |
+| [Control](../examples/control.tl), direction, both logits, token choices and completion | 16,628 | 32,768 | 775,476 | 189,876 |
+| [Greedy prompts](../test/s7/prompts.tl), g0 through g7 | 173,456 | 262,144 | 1,001,364 | 189,876 |
+| [Greedy prompts](../test/s7/prompts.tl), g00 through g77 | 173,456 | 262,144 | 1,001,364 | 189,876 |
+| [Training](../examples/train.tl), both histories and vote records | 38,683 | 65,536 | 847,700 | 189,876 |
+| [Adapter factors](../examples/train.tl), adapterA and adapterB against LoRA replay | 38,683 | 65,536 | 847,700 | 189,876 |
+
+The pre-landing S9 model and edge files were 355,924 bytes each for
+n = 256. The landed S9 minimum is 512 to cover the shifted running sum
+in the mask budget. The corresponding TPF1 statement changed before
+S10. Do not use the old small proofs with the current verifier.
+An [all-reachable regression](../test/s10/above.tl) checks 262,145
+divisions and successfully replays the selected graph. Both protocols
+return `PROOF_LIMIT` for that source.
 
 The ordinary offline gate checks the reading against a saved run claim
 and the compiled entry identity. It also exercises signed clipping,
@@ -366,9 +392,11 @@ changes to witness and auxiliary columns and changes to each FRI folding
 challenge with unchanged paths.
 It verifies after erasing intermediate values.
 
-The CLI checks the [complete model receipt](../test/s9/model.verify.json)
-and [ordered claim](../test/s9/model.run.json). With this same statement
-and fixed test coins, the test flips one bit at every byte
+The CLI checks the complete [TPF1](../test/s9/model.verify.json) and
+[TPW1](../test/s10/model.verify.json) model receipts against the same
+[ordered claim](../test/s9/model.run.json). With the corresponding
+statements and fixed test coins, [TPF1](../test/proof.c) and
+[TPW1](../test/whir.c) tests flip one bit at every byte
 position. Every header mutation runs through the complete verifier.
 Each opening reuses the fixed, previously verified transcript prefix
 and invokes the production authentication predicate for each changed
